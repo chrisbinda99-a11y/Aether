@@ -5,6 +5,29 @@ import test from 'node:test';
 import { buildWebGraphForOrigin, createInitialDataset, createInitialLedgerState } from './auditEngine';
 import { evaluateBreakageOracle } from './breakageOracle';
 import {
+  detectBrowserRuntimeMode,
+  FIREFOX_GECKO_EXTENSION_ID,
+  getRegistrableSite,
+  invokeExtensionApi,
+  isSameSiteHost,
+  openCrossBrowserSidePanel,
+  purgeOriginCrossBrowser,
+  resolveExtensionNamespace,
+  safeDnrRuleUpdate,
+} from './browserCompat';
+import {
+  calculateConsentFairnessIndex,
+  classifyPageConsentState,
+  createInitialConsentAutopilotState,
+  detectCmpFromDomSignals,
+  executeEphemeralTabClosePurge,
+  generateArticle21Dossier,
+  isForbiddenAcceptOrPayLabel,
+  runFullScenarioAutopilotPass,
+  runMapeKAutopilotStep,
+  selectSafeRejectTarget,
+} from './consentAutopilot';
+import {
   DEFAULT_DESKTOP_STATUS,
   isLoopbackDesktopOrigin,
   isValidDesktopBridgeToken,
@@ -27,6 +50,7 @@ import {
 } from './fixerEngine';
 import {
   buildMv3ExtensionPackageEntries,
+  buildPrivacySignalDnrRules,
   buildUncompressedZip,
   generateMv3ExtensionFiles,
   normalizeDnrRuleForExport,
@@ -489,7 +513,7 @@ test('7. WebGraph AbortController listener lifecycle leaks 0 listeners across mo
   assert.ok(graph.nodes.length >= 5);
 
   const results = await runLabSelfTestSuite();
-  assert.equal(results.length, 5);
+  assert.equal(results.length, 10);
   for (const r of results) {
     assert.equal(r.passed, true, `Self-test failed: ${r.name} (${r.details})`);
   }
@@ -563,4 +587,921 @@ test('9. Desktop-Bridge 64-hex token validation, loopback origin guard, and Tray
   assert.equal(merged.minimizeToTrayOnClose, false);
   assert.equal(merged.panicActive, true);
   assert.equal(merged.appVersion, '1.1.0');
+});
+
+test('10. CFI formula exact scoring, penalties (Δk, N_pre, nudging, payOrOkay) and 0-100 clamping', () => {
+  const ideal = calculateConsentFairnessIndex({
+    clickAsymmetryDeltaK: 0,
+    noFirstLayerReject: false,
+    preConsentThirdPartyCount: 0,
+    visualNudging: false,
+    payOrOkayDetected: false,
+  });
+  assert.equal(ideal.score, 100);
+  assert.equal(ideal.grade, 'A');
+
+  const mid = calculateConsentFairnessIndex({
+    clickAsymmetryDeltaK: 1,
+    noFirstLayerReject: false,
+    preConsentThirdPartyCount: 1,
+    visualNudging: true,
+    payOrOkayDetected: false,
+  });
+  // 100 - 15*1 - 0 - 20*1 - 10 - 0 = 55
+  assert.equal(mid.score, 55);
+  assert.equal(mid.grade, 'C');
+
+  // N_pre capped at min(2, N_pre), max penalties clamp cleanly at 0
+  const clampedLow = calculateConsentFairnessIndex({
+    clickAsymmetryDeltaK: 4,
+    noFirstLayerReject: true,
+    preConsentThirdPartyCount: 99,
+    visualNudging: true,
+    payOrOkayDetected: true,
+  });
+  assert.equal(clampedLow.breakdown.preConsentPenalty, 40);
+  assert.equal(clampedLow.score, 0);
+  assert.equal(clampedLow.grade, 'F');
+
+  // Negative Δk does not boost above 100
+  const negDelta = calculateConsentFairnessIndex({
+    clickAsymmetryDeltaK: -3,
+    noFirstLayerReject: false,
+    preConsentThirdPartyCount: 0,
+    visualNudging: false,
+    payOrOkayDetected: false,
+  });
+  assert.equal(negDelta.score, 100);
+});
+
+test('11. Universal CMP vendor detection covers DACH & international CMPs', () => {
+  assert.equal(
+    detectCmpFromDomSignals({ iframeSources: ['https://cdn.privacy-mgmt.com/wrapper'] }),
+    'SOURCEPOINT_CONTENTPASS'
+  );
+  assert.equal(
+    detectCmpFromDomSignals({ hasUsercentricsShadowRoot: true }),
+    'USERCENTRICS'
+  );
+  assert.equal(
+    detectCmpFromDomSignals({ selectorsPresent: ['#onetrust-banner-sdk'] }),
+    'ONETRUST'
+  );
+  assert.equal(
+    detectCmpFromDomSignals({ selectorsPresent: ['#CybotCookiebotDialog'] }),
+    'COOKIEBOT'
+  );
+  assert.equal(detectCmpFromDomSignals({ selectorsPresent: ['#didomi-host'] }), 'DIDOMI');
+  assert.equal(detectCmpFromDomSignals({ selectorsPresent: ['#BorlabsCookieBox'] }), 'BORLABS');
+  assert.equal(detectCmpFromDomSignals({ selectorsPresent: ['.cmplz-cookiebanner'] }), 'COMPLIANZ');
+  assert.equal(detectCmpFromDomSignals({ selectorsPresent: ['#rcb-consent'] }), 'REAL_COOKIE_BANNER');
+  assert.equal(detectCmpFromDomSignals({ selectorsPresent: ['.qc-cmp2-container'] }), 'QUANTCAST');
+  assert.equal(detectCmpFromDomSignals({ selectorsPresent: ['#truste-consent-track'] }), 'TRUSTARC');
+  assert.equal(detectCmpFromDomSignals({ selectorsPresent: ['#klaro'] }), 'KLARO');
+  assert.equal(detectCmpFromDomSignals({ hasTcfApi: true }), 'IAB_TCF_V22');
+  assert.equal(detectCmpFromDomSignals({}), 'NONE');
+});
+
+test('12. Negative-Guard strictly rejects Accept/Agree/Subscribe/Buy buttons and picks safe Reject or 2-step Save', () => {
+  assert.equal(isForbiddenAcceptOrPayLabel('Alle akzeptieren'), true);
+  assert.equal(isForbiddenAcceptOrPayLabel('Zustimmen & weiter'), true);
+  assert.equal(isForbiddenAcceptOrPayLabel('Pur-Abo abschließen'), true);
+  assert.equal(isForbiddenAcceptOrPayLabel('Accept All Cookies'), true);
+  assert.equal(isForbiddenAcceptOrPayLabel('Subscribe now'), true);
+
+  assert.equal(isForbiddenAcceptOrPayLabel('Alle ablehnen'), false);
+  assert.equal(isForbiddenAcceptOrPayLabel('Nur notwendige'), false);
+  assert.equal(isForbiddenAcceptOrPayLabel('Reject all'), false);
+  assert.equal(isForbiddenAcceptOrPayLabel('Speichern ohne Auswahl'), false);
+
+  const direct = selectSafeRejectTarget(['Alle akzeptieren', 'Alle ablehnen', 'Pur-Abo']);
+  assert.equal(direct.selectedLabel, 'Alle ablehnen');
+  assert.equal(direct.twoStep, false);
+  assert.equal(direct.blockedCount, 2);
+
+  const twoStep = selectSafeRejectTarget(['Alle akzeptieren', 'Einstellungen'], true);
+  assert.equal(twoStep.twoStep, true);
+  assert.ok(twoStep.selectedLabel?.includes('Einstellungen'));
+});
+
+test('13. MAPE-K SAFE_DOMAIN forces NO_OP and leaves banking/whitelisted domains 100% untouched', async () => {
+  const state = createTestAppState();
+  const res = await runMapeKAutopilotStep({
+    telemetry: {
+      origin: 'sparkasse.de',
+      url: 'https://sparkasse.de/login',
+      cmpDetected: 'ONETRUST',
+      clickAsymmetryDeltaK: 1,
+      noFirstLayerReject: false,
+      preConsentThirdPartyCount: 0,
+      visualNudging: false,
+      payOrOkayDetected: false,
+      candidateButtons: ['Alle akzeptieren', 'Alle ablehnen'],
+    },
+    autopilotState: createInitialConsentAutopilotState(),
+    ledgerState: state.ledgerState,
+    transactions: state.transactions,
+    quarantineList: state.quarantineList,
+    tabs: state.tabs,
+  });
+  assert.equal(res.record.pageState, 'SAFE_DOMAIN');
+  assert.equal(res.record.action, 'NO_OP');
+  assert.equal(res.nextTransactions.length, state.transactions.length);
+  assert.equal(res.nextLedgerState.dynamicRules.length, state.ledgerState.dynamicRules.length);
+});
+
+test('14. MAPE-K STANDARD_CMP_REJECTABLE executes AUTO_REJECT, Scroll-Repair & seals SHA-256 block', async () => {
+  const state = createTestAppState();
+  const res = await runMapeKAutopilotStep({
+    telemetry: {
+      origin: 'shop-fair.example.de',
+      url: 'https://shop-fair.example.de/cart',
+      cmpDetected: 'USERCENTRICS',
+      usercentricsShadowRoot: true,
+      clickAsymmetryDeltaK: 2,
+      noFirstLayerReject: true,
+      preConsentThirdPartyCount: 2,
+      visualNudging: true,
+      payOrOkayDetected: false,
+      viewportOverflowHidden: true,
+      candidateButtons: ['Alle akzeptieren', 'Einstellungen'],
+      hasTwoStepSettingsSave: true,
+    },
+    autopilotState: createInitialConsentAutopilotState(),
+    ledgerState: state.ledgerState,
+    transactions: state.transactions,
+    quarantineList: state.quarantineList,
+    tabs: state.tabs,
+  });
+  assert.equal(res.record.pageState, 'STANDARD_CMP_REJECTABLE');
+  assert.equal(res.record.action, 'AUTO_REJECT');
+  assert.equal(res.record.scrollRepaired, true);
+  assert.equal(res.record.negativeGuardBlockedCount, 1);
+  assert.equal(res.nextTransactions.length, 1);
+  const integrity = await verifyLedgerIntegrity(res.nextTransactions);
+  assert.equal(integrity.valid, true);
+});
+
+test('15. MAPE-K CMP_BREAKAGE_DETECTED runs Scoped Auto-Heal (1x max) and enforces 10-min Anti-Loop Oracle Rollback', async () => {
+  const state = createTestAppState();
+  const t0 = 1_700_000_000_000;
+  const telemetry = {
+    origin: 'pnp-verlag.example.de',
+    url: 'https://pnp-verlag.example.de/',
+    cmpDetected: 'SOURCEPOINT_CONTENTPASS' as const,
+    cmpScriptDomain: 'cdn.privacy-mgmt.com',
+    clickAsymmetryDeltaK: 2,
+    noFirstLayerReject: true,
+    preConsentThirdPartyCount: 2,
+    visualNudging: true,
+    payOrOkayDetected: true,
+    cmpHangMs: 3100,
+    blockedCmpFrame: true,
+    whiteViewportDetected: true,
+  };
+
+  // First breakage triggers Scoped Auto-Heal Unblock (only 1P initiator + CMP script domain)
+  const first = await runMapeKAutopilotStep({
+    telemetry,
+    autopilotState: createInitialConsentAutopilotState(),
+    ledgerState: state.ledgerState,
+    transactions: state.transactions,
+    quarantineList: state.quarantineList,
+    tabs: state.tabs,
+    now: t0,
+  });
+  assert.equal(first.record.action, 'AUTO_HEAL_SCOPED_UNBLOCK');
+  const allowRule = first.nextLedgerState.dynamicRules.find((r) => r.action.type === 'allow');
+  assert.ok(allowRule);
+  assert.deepEqual(allowRule.condition.initiatorDomains, ['pnp-verlag.example.de']);
+  assert.deepEqual(allowRule.condition.requestDomains, ['cdn.privacy-mgmt.com']);
+
+  // Second breakage within 10 minutes must NOT reload loop; must trigger ORACLE_ROLLBACK
+  const second = await runMapeKAutopilotStep({
+    telemetry,
+    autopilotState: first.nextAutopilotState,
+    ledgerState: first.nextLedgerState,
+    transactions: first.nextTransactions,
+    quarantineList: first.nextQuarantineList,
+    tabs: state.tabs,
+    now: t0 + 90_000,
+  });
+  assert.equal(second.record.action, 'ORACLE_ROLLBACK');
+  assert.equal(
+    second.nextLedgerState.dynamicRules.some((r) => r.id === allowRule.id),
+    false
+  );
+  assert.equal(second.nextLedgerState.domainPolicies['pnp-verlag.example.de'], 'quarantined');
+});
+
+test('16. MAPE-K PAY_OR_OKAY_WALL arms Ephemeral Tab-Isolation (no bypass) & executes Tab-Close Auto-Purge with K1 invariant', async () => {
+  const state = createTestAppState();
+  const armed = await runMapeKAutopilotStep({
+    telemetry: {
+      origin: 'contentpass-media.example.de',
+      url: 'https://contentpass-media.example.de/artikel',
+      cmpDetected: 'SOURCEPOINT_CONTENTPASS',
+      clickAsymmetryDeltaK: 2,
+      noFirstLayerReject: true,
+      preConsentThirdPartyCount: 1,
+      visualNudging: true,
+      payOrOkayDetected: true,
+      candidateButtons: ['Mit Werbung & Tracking akzeptieren', 'Pur-Abo abschließen'],
+    },
+    autopilotState: createInitialConsentAutopilotState(),
+    ledgerState: state.ledgerState,
+    transactions: state.transactions,
+    quarantineList: state.quarantineList,
+    tabs: state.tabs,
+    now: 1_700_000_000_000,
+  });
+  assert.equal(armed.record.pageState, 'PAY_OR_OKAY_WALL');
+  assert.equal(armed.record.action, 'AUTO_ARM_EPHEMERAL');
+  assert.ok(armed.nextAutopilotState.ephemeralOrigins['contentpass-media.example.de']);
+
+  // While 1 tab remains open, must NOT purge yet
+  const stillOpen = await executeEphemeralTabClosePurge({
+    origin: 'contentpass-media.example.de',
+    remainingTabsCount: 1,
+    autopilotState: armed.nextAutopilotState,
+    ledgerState: armed.nextLedgerState,
+    transactions: armed.nextTransactions,
+    tabs: state.tabs,
+  });
+  assert.equal(stillOpen.purged, false);
+  assert.equal(stillOpen.reason, 'tabs_still_open');
+
+  // When last tab closes (0 remaining), executes AUTO_PURGE_EXECUTED & seals SHA-256 block
+  const purged = await executeEphemeralTabClosePurge({
+    origin: 'contentpass-media.example.de',
+    remainingTabsCount: 0,
+    autopilotState: stillOpen.nextAutopilotState,
+    ledgerState: stillOpen.nextLedgerState,
+    transactions: stillOpen.nextTransactions,
+    tabs: state.tabs,
+  });
+  assert.equal(purged.purged, true);
+  assert.equal(purged.reason, 'purged');
+  assert.ok(purged.tx);
+  assert.equal(
+    purged.nextAutopilotState.ephemeralOrigins['contentpass-media.example.de'],
+    undefined
+  );
+  const integrity = await verifyLedgerIntegrity(purged.nextTransactions);
+  assert.equal(integrity.valid, true);
+
+  // K1 / Safe-Domain invariant: even if manually armed, Safe-Domain cannot be purged
+  const safeArmed = {
+    ...armed.nextAutopilotState,
+    ephemeralOrigins: {
+      'sparkasse.de': {
+        origin: 'sparkasse.de',
+        armedAt: Date.now(),
+        reason: 'PAY_OR_OKAY_WALL' as const,
+        openTabsCount: 1,
+        badgeTextDe: '',
+        badgeTextEn: '',
+      },
+    },
+  };
+  const safeRefusal = await executeEphemeralTabClosePurge({
+    origin: 'sparkasse.de',
+    remainingTabsCount: 0,
+    autopilotState: safeArmed,
+    ledgerState: state.ledgerState,
+    transactions: state.transactions,
+    tabs: state.tabs,
+  });
+  assert.equal(safeRefusal.purged, false);
+  assert.equal(safeRefusal.reason, 'safe_domain_protected');
+});
+
+test('17. DNR Anti-Breakage Privacy Ruleset sets Sec-GPC: 1 and strips Referer exclusively on thirdParty', () => {
+  const safeDomains = ['sparkasse.de', 'accounts.google.com'];
+  const rulesDefault = buildPrivacySignalDnrRules(safeDomains);
+  const gpc = rulesDefault.find((r) =>
+    r.action.requestHeaders?.some((h) => h.header === 'Sec-GPC' && h.value === '1')
+  );
+  const referer = rulesDefault.find((r) =>
+    r.action.requestHeaders?.some((h) => h.header === 'Referer' && h.operation === 'remove')
+  );
+  assert.ok(gpc);
+  assert.ok(referer);
+  assert.equal(referer.condition.domainType, 'thirdParty');
+  assert.equal(referer.condition.resourceTypes?.includes('main_frame'), false);
+  assert.deepEqual(referer.condition.excludedInitiatorDomains, safeDomains);
+
+  const rulesAdpc = buildPrivacySignalDnrRules(safeDomains, { adpcEnabled: true });
+  assert.ok(
+    rulesAdpc.some((r) =>
+      r.action.requestHeaders?.some((h) => h.header === 'ADPC' && h.value === 'withdraw=*, object=*')
+    )
+  );
+});
+
+test('18. Upgraded MV3 ZIP & Manifest V3 contain browsingData, cookies, MAIN-world GPC, consent_autopilot.js & 0 inline scripts', () => {
+  const entries = buildMv3ExtensionPackageEntries({
+    whitelists: ['sparkasse.de'],
+    adpcEnabled: true,
+  });
+  const zipBytes = buildUncompressedZip(entries);
+  const parsed = parseZipEntriesAndValidateCrc(zipBytes);
+  const map = new Map(parsed.map((e) => [e.path, new TextDecoder().decode(e.data)]));
+
+  const manifest = JSON.parse(map.get('manifest.json')!) as {
+    manifest_version: number;
+    permissions: string[];
+    declarative_net_request: { rule_resources: Array<{ id: string; path: string }> };
+    content_scripts: Array<{ js: string[]; run_at?: string; world?: string }>;
+  };
+
+  assert.equal(manifest.manifest_version, 3);
+  for (const perm of [
+    'storage',
+    'sidePanel',
+    'declarativeNetRequest',
+    'declarativeNetRequestFeedback',
+    'tabs',
+    'alarms',
+    'browsingData',
+    'cookies',
+  ]) {
+    assert.ok(manifest.permissions.includes(perm), `Missing MV3 permission: ${perm}`);
+  }
+  assert.ok(
+    manifest.declarative_net_request.rule_resources.some(
+      (r) => r.id === 'aether_privacy_signals' && r.path === 'rules/aether_privacy_signals.json'
+    )
+  );
+  assert.ok(
+    manifest.content_scripts.some(
+      (cs) =>
+        cs.world === 'MAIN' &&
+        cs.run_at === 'document_start' &&
+        cs.js.includes('content_scripts/privacy_signals_main.js')
+    )
+  );
+  assert.ok(
+    manifest.content_scripts.some((cs) => cs.js.includes('content_scripts/consent_autopilot.js'))
+  );
+
+  const privacySignalsJson = JSON.parse(map.get('rules/aether_privacy_signals.json')!) as Array<{
+    action: { requestHeaders?: Array<{ header: string; operation: string; value?: string }> };
+    condition: { domainType?: string };
+  }>;
+  assert.ok(
+    privacySignalsJson.some((r) =>
+      r.action.requestHeaders?.some((h) => h.header === 'Sec-GPC' && h.value === '1')
+    )
+  );
+  const refRule = privacySignalsJson.find((r) =>
+    r.action.requestHeaders?.some((h) => h.header === 'Referer' && h.operation === 'remove')
+  );
+  assert.equal(refRule?.condition.domainType, 'thirdParty');
+
+  const sidepanelHtml = map.get('ui/sidepanel.html')!;
+  assert.equal(/<script(?![^>]*\bsrc=)[^>]*>/i.test(sidepanelHtml), false);
+  assert.ok(map.has('content_scripts/privacy_signals_main.js'));
+  assert.ok(map.has('content_scripts/consent_autopilot.js'));
+});
+
+test('19. Full 4-scenario MAPE-K pass seals SHA-256 ledger and generates Zero-PII Art. 21 GDPR dossier', async () => {
+  const state = createTestAppState();
+  const pass = await runFullScenarioAutopilotPass({
+    autopilotState: createInitialConsentAutopilotState(),
+    ledgerState: state.ledgerState,
+    transactions: state.transactions,
+    quarantineList: state.quarantineList,
+    tabs: state.tabs,
+    baseTimestamp: 1_700_000_000_000,
+  });
+  assert.equal(pass.executedRecords.length, 4);
+
+  const newsRecord = pass.executedRecords.find((r) => r.origin === 'regio-news.example.de');
+  const darkShop = pass.executedRecords.find((r) => r.origin === 'shop-darkpattern.example.de');
+  const fairPortal = pass.executedRecords.find((r) => r.origin === 'fair-portal.example.org');
+  const bankSafe = pass.executedRecords.find((r) => r.origin === 'bank.example.de');
+
+  assert.equal(newsRecord?.action, 'AUTO_PURGE_EXECUTED');
+  assert.equal(newsRecord?.ephemeralPurged, true);
+  assert.equal(darkShop?.action, 'AUTO_REJECT');
+  assert.equal(darkShop?.scrollRepaired, true);
+  assert.ok((fairPortal?.cfi.score ?? 0) >= 90);
+  assert.equal(fairPortal?.action, 'AUTO_REJECT');
+  assert.equal(bankSafe?.pageState, 'SAFE_DOMAIN');
+  assert.equal(bankSafe?.action, 'NO_OP');
+
+  const integrity = await verifyLedgerIntegrity(pass.nextTransactions);
+  assert.equal(integrity.valid, true);
+
+  const dossierDe = generateArticle21Dossier(darkShop!, 'de');
+  assert.ok(dossierDe.includes('Art. 21 Abs. 1, 2 & 5 DSGVO'));
+  assert.ok(dossierDe.includes('[Ihr Name]'));
+  assert.ok(dossierDe.includes('keine Rechtsberatung'));
+  assert.equal(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.test(dossierDe), false);
+
+  const classifyFallback = classifyPageConsentState({
+    telemetry: {
+      origin: 'clean-blog.example.org',
+      url: 'https://clean-blog.example.org/',
+      cmpDetected: 'NONE',
+      clickAsymmetryDeltaK: 0,
+      noFirstLayerReject: false,
+      preConsentThirdPartyCount: 0,
+      visualNudging: false,
+      payOrOkayDetected: false,
+    },
+    whitelists: [],
+    domainPolicies: {},
+  });
+  assert.equal(classifyFallback, 'CLEAN_NO_CMP');
+});
+
+test('20. Cross-Browser abstraction detects Firefox/Chromium/Web-Lab and normalizes Promise + callback APIs', async () => {
+  assert.equal(
+    detectBrowserRuntimeMode({
+      browser: { sidebarAction: {}, runtime: { id: FIREFOX_GECKO_EXTENSION_ID } },
+      navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; rv:135.0) Gecko/20100101 Firefox/135.0' },
+    }),
+    'firefox'
+  );
+  assert.equal(
+    detectBrowserRuntimeMode({
+      chrome: { runtime: { id: 'ext_id_chr' }, sidePanel: {} },
+      navigator: { userAgent: 'Mozilla/5.0 Chrome/133.0.0.0' },
+    }),
+    'chromium-mv3'
+  );
+  assert.equal(detectBrowserRuntimeMode({}), 'web-lab');
+
+  const ns = resolveExtensionNamespace({ browser: { marker: 'ff' }, chrome: { marker: 'chr' } });
+  assert.equal(ns?.marker, 'ff');
+
+  // Promise-based call (Firefox browser.*)
+  const promVal = await invokeExtensionApi<number>(
+    { countTabs: async (n: number) => n * 2 },
+    'countTabs',
+    undefined,
+    21
+  );
+  assert.equal(promVal, 42);
+
+  // Callback-based call (Chrome MV3 with runtime.lastError check)
+  const cbVal = await invokeExtensionApi<string>(
+    { greet: (name: string, cb: (res: string) => void) => cb(`Hi ${name}`) },
+    'greet',
+    undefined,
+    'AETHER'
+  );
+  assert.equal(cbVal, 'Hi AETHER');
+
+  await assert.rejects(
+    invokeExtensionApi(
+      { failCall: (cb: (res: null) => void) => cb(null) },
+      'failCall',
+      { chrome: { runtime: { lastError: { message: 'DNR quota exceeded' } } } }
+    ),
+    /DNR quota exceeded/
+  );
+
+  // Same-Site Registrable Host helpers
+  assert.equal(getRegistrableSite('https://www.pnp.de/lokales/polizeiberichte/'), 'pnp.de');
+  assert.equal(isSameSiteHost('pnp.de', 'www.pnp.de'), true);
+  assert.equal(isSameSiteHost('www.pnp.de', 'epaper.pnp.de'), true);
+  assert.equal(isSameSiteHost('pnp.de', 'cdn.privacy-mgmt.com'), false);
+});
+
+test('21. Cross-Browser purgeOriginCrossBrowser adapts Firefox hostnames + cookieStoreId vs Chromium origins + cacheStorage & DNR/SidePanel', async () => {
+  // 1. Safe-Domain must never be purged via Ephemeral Tab-Close Purge
+  const safeRes = await executeEphemeralTabClosePurge({
+    origin: 'sparkasse.de',
+    remainingTabsCount: 0,
+    autopilotState: createInitialConsentAutopilotState(),
+    ledgerState: createInitialLedgerState(),
+    transactions: [],
+    tabs: createTestAppState().tabs,
+  });
+  assert.equal(safeRes.purged, false);
+  assert.equal(safeRes.reason, 'safe_domain_protected');
+
+  // 2. Firefox mock: uses browsingData.remove({ hostnames }, { cookies, localStorage, indexedDB, cache, serviceWorkers }) + cookieStoreId removal
+  let ffBrowsingArgs: any = null;
+  const removedCookies: Array<{ url: string; name: string; storeId?: string }> = [];
+  const ffPurge = await purgeOriginCrossBrowser({
+    originHost: 'www.pnp.de',
+    cookieStoreId: 'firefox-container-1',
+    env: {
+      browser: {
+        sidebarAction: {},
+        runtime: { id: FIREFOX_GECKO_EXTENSION_ID },
+        browsingData: {
+          remove: async (opts: any, dataToRemove: any) => {
+            ffBrowsingArgs = { opts, dataToRemove };
+          },
+        },
+        cookies: {
+          getAll: async () => [
+            { name: 'sp_consent', domain: '.pnp.de', path: '/', secure: true, storeId: 'firefox-container-1' },
+          ],
+          remove: async (details: { url: string; name: string; storeId?: string }) => {
+            removedCookies.push(details);
+            return details;
+          },
+        },
+      },
+    },
+  });
+  assert.equal(ffPurge.browsingDataRemoved, true);
+  assert.equal(ffPurge.runtimeMode, 'firefox');
+  assert.equal(ffPurge.method, 'firefox-hostnames');
+  assert.equal(ffPurge.cookiesRemovedCount, 1);
+  assert.ok(ffBrowsingArgs?.opts?.hostnames?.includes('www.pnp.de'));
+  assert.equal(ffBrowsingArgs?.opts?.origins, undefined);
+  assert.equal(ffBrowsingArgs?.dataToRemove?.cache, true);
+  assert.equal(ffBrowsingArgs?.dataToRemove?.cacheStorage, undefined);
+  assert.equal(removedCookies.length, 1);
+  assert.equal(removedCookies[0]?.storeId, 'firefox-container-1');
+
+  // 3. Chromium mock: uses origins + cacheStorage
+  let chrBrowsingArgs: any = null;
+  const chrPurge = await purgeOriginCrossBrowser({
+    originHost: 'www.pnp.de',
+    env: {
+      chrome: {
+        runtime: { id: 'chr_id' },
+        sidePanel: {},
+        browsingData: {
+          remove: (opts: any, dataToRemove: any, cb: () => void) => {
+            chrBrowsingArgs = { opts, dataToRemove };
+            cb();
+          },
+        },
+        cookies: {
+          getAll: (_filter: any, cb: (list: any[]) => void) => cb([]),
+          remove: (_details: any, cb: () => void) => cb(),
+        },
+      },
+    },
+  });
+  assert.equal(chrPurge.browsingDataRemoved, true);
+  assert.equal(chrPurge.runtimeMode, 'chromium-mv3');
+  assert.equal(chrPurge.method, 'chromium-origins');
+  assert.ok(chrBrowsingArgs?.opts?.origins?.includes('https://www.pnp.de'));
+  assert.equal(chrBrowsingArgs?.dataToRemove?.cacheStorage, true);
+
+  // 4. SidePanel open fallback: Chromium sidePanel -> Firefox sidebarAction.open
+  let ffSidebarOpened = false;
+  const ffOpen = await openCrossBrowserSidePanel({
+    windowId: 3,
+    env: {
+      browser: {
+        sidebarAction: {
+          open: async () => {
+            ffSidebarOpened = true;
+          },
+        },
+      },
+    },
+  });
+  assert.equal(ffOpen, 'firefox-sidebarAction');
+  assert.equal(ffSidebarOpened, true);
+
+  // 5. safeDnrRuleUpdate returns fallbackRequired when DNR unavailable
+  const fallbackDnr = await safeDnrRuleUpdate({ env: {}, addRules: [] });
+  assert.equal(fallbackDnr.applied, false);
+  assert.equal(fallbackDnr.fallbackRequired, true);
+});
+
+test('22. Firefox WebExtension ZIP bundle emits gecko UUID manifest, sidebar_action, webRequestBlocking, browser-compat.js & 0 inline scripts', () => {
+  const entries = buildMv3ExtensionPackageEntries({
+    whitelists: ['sparkasse.de'],
+    adpcEnabled: false,
+    targetBrowser: 'firefox',
+  });
+  const zipBytes = buildUncompressedZip(entries);
+  const parsed = parseZipEntriesAndValidateCrc(zipBytes);
+  const map = new Map(parsed.map((e) => [e.path, new TextDecoder().decode(e.data)]));
+
+  const manifest = JSON.parse(map.get('manifest.json')!) as {
+    manifest_version: number;
+    permissions: string[];
+    background?: { scripts?: string[]; service_worker?: string };
+    sidebar_action?: { default_panel: string; default_title: string };
+    browser_specific_settings?: { gecko?: { id?: string; strict_min_version?: string } };
+    commands?: Record<string, { suggested_key?: { default?: string } }>;
+  };
+
+  assert.equal(manifest.manifest_version, 3);
+  assert.equal(manifest.browser_specific_settings?.gecko?.id, FIREFOX_GECKO_EXTENSION_ID);
+  assert.equal(manifest.permissions.includes('sidePanel'), false);
+  assert.ok(manifest.permissions.includes('webRequest'));
+  assert.ok(manifest.permissions.includes('webRequestBlocking'));
+  assert.ok(manifest.sidebar_action?.default_panel.includes('ui/sidepanel.html'));
+  assert.ok(manifest.background?.scripts?.includes('background/service-worker.js'));
+  assert.equal(manifest.commands?._execute_sidebar_action?.suggested_key?.default, 'Alt+Shift+S');
+
+  assert.ok(map.has('manifest.firefox.json'));
+  assert.ok(map.has('shared/browser-compat.js'));
+  assert.ok(map.get('ui/sidepanel.html')!.includes('shared/browser-compat.js'));
+  assert.equal(/<script(?![^>]*\bsrc=)[^>]*>/i.test(map.get('ui/sidepanel.html')!), false);
+  assert.equal(/<script(?![^>]*\bsrc=)[^>]*>/i.test(map.get('ui/popup.html')!), false);
+  // Zero email addresses inside gecko ID or bundle
+  assert.equal(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.test(map.get('manifest.json')!), false);
+});
+
+test('23. Dynamic Portal Anti-Stall detects empty rubric/blocker collision (pnp.de pattern), repairs scroll without dropping content & enforces 1x/10m limit', async () => {
+  const state = createTestAppState();
+  const t0 = 1_700_000_000_000;
+  const telemetry = {
+    origin: 'www.pnp-portal.example.de',
+    url: 'https://www.pnp-portal.example.de/lokales/polizeiberichte/',
+    cmpDetected: 'SOURCEPOINT_CONTENTPASS' as const,
+    cmpScriptDomain: 'cdn.privacy-mgmt.com',
+    clickAsymmetryDeltaK: 2,
+    noFirstLayerReject: true,
+    preConsentThirdPartyCount: 1,
+    visualNudging: true,
+    payOrOkayDetected: true,
+    viewportOverflowHidden: true,
+    dynamicSectionSelector: 'main article.feed-card',
+    dynamicSectionEmptyAfterMs: 2400,
+    blockerCollisionDetected: true,
+    preservedContainersCount: 1,
+    subpageNavigationCount: 2,
+    runtimeMode: 'firefox' as const,
+  };
+
+  const first = await runMapeKAutopilotStep({
+    telemetry,
+    autopilotState: createInitialConsentAutopilotState(),
+    ledgerState: state.ledgerState,
+    transactions: state.transactions,
+    quarantineList: state.quarantineList,
+    tabs: state.tabs,
+    now: t0,
+  });
+  assert.equal(first.record.pageState, 'CMP_BREAKAGE_DETECTED');
+  assert.equal(first.record.action, 'AUTO_HEAL_SCOPED_UNBLOCK');
+  assert.equal(first.record.stallDiagnosis, 'blocker_collision');
+  assert.equal(first.record.scrollRepaired, true);
+  assert.equal(first.record.dynamicSectionRecovered, true);
+  assert.equal(first.record.sameSiteRefererPreserved, true);
+  assert.equal(first.record.runtimeMode, 'firefox');
+  assert.ok(first.record.activeMeasures?.includes('CMP_HEAL'));
+  assert.ok(first.record.activeMeasures?.includes('SCROLL_UNLOCK'));
+  assert.ok(first.record.activeMeasures?.includes('REFERER_HYGIENE'));
+
+  // Second stall within 10 minutes must trigger ORACLE_ROLLBACK + anti_breakage_fallback without reload loop
+  const second = await runMapeKAutopilotStep({
+    telemetry,
+    autopilotState: first.nextAutopilotState,
+    ledgerState: first.nextLedgerState,
+    transactions: first.nextTransactions,
+    quarantineList: first.nextQuarantineList,
+    tabs: state.tabs,
+    now: t0 + 120_000,
+  });
+  assert.equal(second.record.action, 'ORACLE_ROLLBACK');
+  assert.equal(second.record.stallDiagnosis, 'anti_breakage_fallback');
+});
+
+test('24. Same-Site subpage navigation preserves Ephemeral session across subdomains until the last same-site tab closes', async () => {
+  const state = createTestAppState();
+  const armed = await runMapeKAutopilotStep({
+    telemetry: {
+      origin: 'pnp-portal.example.de',
+      url: 'https://pnp-portal.example.de/lokales/polizeiberichte/',
+      cmpDetected: 'SOURCEPOINT_CONTENTPASS',
+      clickAsymmetryDeltaK: 2,
+      noFirstLayerReject: true,
+      preConsentThirdPartyCount: 1,
+      visualNudging: true,
+      payOrOkayDetected: true,
+      candidateButtons: ['Akzeptieren & weiter', 'Pur-Abo'],
+    },
+    autopilotState: createInitialConsentAutopilotState(),
+    ledgerState: state.ledgerState,
+    transactions: state.transactions,
+    quarantineList: state.quarantineList,
+    tabs: state.tabs,
+    now: 1_700_000_000_000,
+  });
+  assert.equal(armed.record.action, 'AUTO_ARM_EPHEMERAL');
+
+  // User opens an article on www.pnp-portal.example.de (same registrable site!): must NOT purge
+  const subpageHold = await executeEphemeralTabClosePurge({
+    origin: 'pnp-portal.example.de',
+    remainingTabsCount: 0,
+    openTabHosts: ['www.pnp-portal.example.de', 'sparkasse.de'],
+    autopilotState: armed.nextAutopilotState,
+    ledgerState: armed.nextLedgerState,
+    transactions: armed.nextTransactions,
+    tabs: state.tabs,
+  });
+  assert.equal(subpageHold.purged, false);
+  assert.equal(subpageHold.reason, 'tabs_still_open');
+
+  // Once only unrelated sites remain open, Tab-Close Auto-Purge fires cleanly
+  const purged = await executeEphemeralTabClosePurge({
+    origin: 'pnp-portal.example.de',
+    remainingTabsCount: 0,
+    openTabHosts: ['sparkasse.de'],
+    autopilotState: subpageHold.nextAutopilotState,
+    ledgerState: subpageHold.nextLedgerState,
+    transactions: subpageHold.nextTransactions,
+    tabs: state.tabs,
+  });
+  assert.equal(purged.purged, true);
+  assert.equal(purged.reason, 'purged');
+});
+
+test('25. Hardened Chromium & Firefox manifests include all_frames, Alt+Shift+S command, windowId sidePanel fallback & compat diagnostics', async () => {
+  const chrFiles = generateMv3ExtensionFiles({ targetBrowser: 'chromium' });
+  const ffFiles = generateMv3ExtensionFiles({ targetBrowser: 'firefox' });
+
+  const chrManifest = JSON.parse(chrFiles.find((f) => f.path === 'manifest.json')!.content) as {
+    commands: Record<string, { suggested_key?: { default?: string } }>;
+    content_scripts: Array<{
+      js: string[];
+      all_frames?: boolean;
+      match_origin_as_fallback?: boolean;
+      run_at?: string;
+      world?: string;
+    }>;
+  };
+  const ffManifest = JSON.parse(ffFiles.find((f) => f.path === 'manifest.json')!.content) as {
+    commands: Record<string, { suggested_key?: { default?: string } }>;
+    content_scripts: Array<{
+      js: string[];
+      all_frames?: boolean;
+      run_at?: string;
+      world?: string;
+    }>;
+  };
+
+  assert.equal(chrManifest.commands['toggle-sidepanel']?.suggested_key?.default, 'Alt+Shift+S');
+  assert.equal(ffManifest.commands['_execute_sidebar_action']?.suggested_key?.default, 'Alt+Shift+S');
+
+  const chrAutopilot = chrManifest.content_scripts.find((c) =>
+    c.js.includes('content_scripts/consent_autopilot.js')
+  );
+  const chrMain = chrManifest.content_scripts.find((c) =>
+    c.js.includes('content_scripts/privacy_signals_main.js')
+  );
+  assert.equal(chrAutopilot?.all_frames, true);
+  assert.equal(chrAutopilot?.match_origin_as_fallback, true);
+  assert.equal(chrAutopilot?.run_at, 'document_end');
+  assert.equal(chrMain?.all_frames, true);
+  assert.equal(chrMain?.world, 'MAIN');
+
+  const ffAutopilot = ffManifest.content_scripts.find((c) =>
+    c.js.includes('content_scripts/consent_autopilot.js')
+  );
+  const ffMain = ffManifest.content_scripts.find((c) =>
+    c.js.includes('content_scripts/privacy_signals_main.js')
+  );
+  assert.equal(ffAutopilot?.all_frames, true);
+  assert.equal(ffAutopilot?.run_at, 'document_end');
+  assert.equal(ffMain?.all_frames, true);
+  assert.equal(ffMain?.world, undefined);
+
+  // Verify Chromium sidePanel.open receives active tab windowId automatically when omitted
+  let openedWithWindowId: number | undefined;
+  const openedChr = await openCrossBrowserSidePanel({
+    env: {
+      chrome: {
+        tabs: {
+          query: (_q: unknown, cb: (tabs: Array<{ windowId: number }>) => void) => cb([{ windowId: 77 }]),
+        },
+        sidePanel: {
+          open: (opts: { windowId?: number }, cb: () => void) => {
+            openedWithWindowId = opts.windowId;
+            cb();
+          },
+        },
+      },
+    },
+  });
+  assert.equal(openedChr, 'chromium-sidePanel');
+  assert.equal(openedWithWindowId, 77);
+
+  const compatJs = chrFiles.find((f) => f.path === 'shared/browser-compat.js')!.content;
+  assert.ok(compatJs.includes('sendTabMessage'));
+  assert.ok(compatJs.includes('getRecentErrors'));
+});
+
+test('26. Consent Autopilot records OVERLAY_UNBLOCK, STALL_RECOVERY, resolvedLocksCount & 1x/10m SAFE_FALLBACK', async () => {
+  const state = createTestAppState();
+  const t0 = 1_700_000_000_000;
+  const first = await runMapeKAutopilotStep({
+    telemetry: {
+      origin: 'pnp-lock-test.example.de',
+      url: 'https://pnp-lock-test.example.de/polizeiberichte',
+      cmpDetected: 'SOURCEPOINT_CONTENTPASS',
+      cmpScriptDomain: 'cdn.privacy-mgmt.com',
+      clickAsymmetryDeltaK: 2,
+      noFirstLayerReject: true,
+      preConsentThirdPartyCount: 1,
+      visualNudging: true,
+      payOrOkayDetected: true,
+      viewportOverflowHidden: true,
+      orphanedOverlayDetected: true,
+      inputLockDetected: true,
+      overlayUnblocked: true,
+      resolvedLocksCount: 4,
+      dynamicSectionSelector: 'main [data-rubric]',
+      dynamicSectionEmptyAfterMs: 2400,
+      blockerCollisionDetected: true,
+      runtimeMode: 'chromium-mv3',
+    },
+    autopilotState: createInitialConsentAutopilotState(),
+    ledgerState: state.ledgerState,
+    transactions: state.transactions,
+    quarantineList: state.quarantineList,
+    tabs: state.tabs,
+    now: t0,
+  });
+
+  assert.equal(first.record.action, 'AUTO_HEAL_SCOPED_UNBLOCK');
+  assert.equal(first.record.overlayUnblocked, true);
+  assert.equal(first.record.scrollRepaired, true);
+  assert.equal(first.record.resolvedLocksCount, 4);
+  assert.equal(first.record.contentLoopActive, true);
+  assert.ok(first.record.lastTickAt);
+  assert.ok(first.record.activeMeasures?.includes('OVERLAY_UNBLOCK'));
+  assert.ok(first.record.activeMeasures?.includes('SCROLL_UNLOCK'));
+  assert.ok(first.record.activeMeasures?.includes('STALL_RECOVERY'));
+
+  const second = await runMapeKAutopilotStep({
+    telemetry: {
+      origin: 'pnp-lock-test.example.de',
+      url: 'https://pnp-lock-test.example.de/polizeiberichte',
+      cmpDetected: 'SOURCEPOINT_CONTENTPASS',
+      cmpScriptDomain: 'cdn.privacy-mgmt.com',
+      clickAsymmetryDeltaK: 2,
+      noFirstLayerReject: true,
+      preConsentThirdPartyCount: 1,
+      visualNudging: true,
+      payOrOkayDetected: true,
+      orphanedOverlayDetected: true,
+    },
+    autopilotState: first.nextAutopilotState,
+    ledgerState: first.nextLedgerState,
+    transactions: first.nextTransactions,
+    quarantineList: first.nextQuarantineList,
+    tabs: state.tabs,
+    now: t0 + 30_000,
+  });
+
+  assert.equal(second.record.action, 'ORACLE_ROLLBACK');
+  assert.equal(second.record.reloadLimitReached, true);
+  assert.equal(second.record.safeFallbackActive, true);
+});
+
+test('27. Generated Chromium & Firefox bundles enforce !important scroll/overlay unlock, SPA hooks, force-heal RPC & zero OPSEC/CSP violations', () => {
+  for (const targetBrowser of ['chromium', 'firefox'] as const) {
+    const entries = buildMv3ExtensionPackageEntries({
+      whitelists: ['sparkasse.de'],
+      targetBrowser,
+      adpcEnabled: true,
+    });
+    const zipBytes = buildUncompressedZip(entries);
+    const parsed = parseZipEntriesAndValidateCrc(zipBytes);
+    const map = new Map(parsed.map((e) => [e.path, new TextDecoder().decode(e.data)]));
+
+    const contentJs = map.get('content_scripts/consent_autopilot.js')!;
+    const swJs = map.get('background/service-worker.js')!;
+    const spHtml = map.get('ui/sidepanel.html')!;
+    const spJs = map.get('ui/sidepanel.js')!;
+    const popHtml = map.get('ui/popup.html')!;
+    const popJs = map.get('ui/popup.js')!;
+
+    assert.ok(contentJs.includes("setProperty('overflow', 'auto', 'important')"));
+    assert.ok(contentJs.includes("setProperty('pointer-events', 'none', 'important')"));
+    assert.ok(contentJs.includes('OVERLAY_UNBLOCK'));
+    assert.ok(contentJs.includes('STALL_RECOVERY'));
+    assert.ok(contentJs.includes('AETHER_FORCE_HEAL_TAB'));
+    assert.ok(contentJs.includes('history.pushState'));
+
+    assert.ok(swJs.includes('AETHER_FORCE_HEAL_TAB'));
+    assert.ok(swJs.includes('SAFE-FALLBACK (1×/10m)'));
+    assert.ok(swJs.includes('lastTickAt'));
+
+    assert.ok(spHtml.includes('forceHealBtn'));
+    assert.ok(spHtml.includes('locksValue'));
+    assert.ok(spJs.includes('AETHER_FORCE_HEAL_TAB'));
+    assert.ok(popHtml.includes('popupHealBtn'));
+    assert.ok(popJs.includes('AETHER_FORCE_HEAL_TAB'));
+
+    assert.equal(/<script(?![^>]*\bsrc=)[^>]*>/i.test(spHtml), false);
+    assert.equal(/<script(?![^>]*\bsrc=)[^>]*>/i.test(popHtml), false);
+    for (const [entryPath, txt] of map.entries()) {
+      if (entryPath.endsWith('.png')) continue;
+      assert.equal(
+        /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.test(txt),
+        false,
+        `Unexpected email-like pattern in ${entryPath}`
+      );
+    }
+  }
 });

@@ -10,7 +10,7 @@
 
 ## Inhaltsverzeichnis
 
-1. [Alle 6 Module im Überblick](#alle-6-module-im-überblick)
+1. [Alle 7 Module im Überblick](#alle-7-module-im-überblick)
 2. [Tastenkürzel](#tastenkürzel)
 3. [SWDM v4 Mathematik](#swdm-v4-mathematik)
 4. [Windows-11 System-Tray & In-App-Autostart](#windows-11-system-tray--in-app-autostart)
@@ -22,16 +22,17 @@
 
 ---
 
-## Alle 6 Module im Überblick
+## Alle 7 Module im Überblick
 
 | Modul | Funktion |
 | :--- | :--- |
 | **1. Mission Control** | Globaler Browser-Health-Index, Host-Browser-Telemetrie, SWDM-v4-4-Segment-Aufschlüsselung mit interaktivem **Wiederkehrer-Regler (0–100 %)**, Green-Hosting-Schalter, K3+K4 Safe-Clean und Live-Watchdog-Steuerung. |
 | **2. Dependency Radar (WebGraph)** | Interaktiver DOM-/Skript-Abhängigkeitsgraph (AdGraph/WebGraph-Methodik) mit **Radar-Ringe** / **Cluster**-Layout, Node-Drag & Drop (`AbortController`-verwaltet ohne Listener-Lecks) und Direktinspektor. |
 | **3. Audit & Deep-Clean** | 4-Klassen-Evidenz-Taxonomie (`Essentiell`, `Mixed`, `Konditional`, `Redundant / Defekt`) über LoAF, Fehler-Loops, Tracker, Cookies/Storage, Extensions, Lesezeichen und Berechtigungen inkl. CDP-Coverage-Ansicht. |
-| **4. Fixes, Regeln & A/B-Benchmark** | Wissenschaftliche Profile (`conservative`, `balanced`, `strict`), Scheduler, Safe-Domain-Whitelist, Custom-DNR-Editor sowie reproduzierbarer **Welch's t-Test** mit Freiheitsgraden ($\nu$), exaktem $p$-Wert, **Cohen's $d$**, **Hedges' $g$**, **95 %-Konfidenzintervall** und deterministischem **Mulberry32-Seed**. |
-| **5. Time-Machine (Rollback Ledger)** | Kryptografisch verkettete Transaktionshistorie mit `preState`/`postState`-Diff, integritätsgeprüftem Rollback, Domain-Quarantäne, Manuell-Checkpoints sowie Tamper- & Reseal-Labor. |
-| **6. Self-Test & Export** | Integrierte 5-Punkte-Selbsttest-Suite (inkl. NIST `"abc"` SHA-256-Testvektor & SWDM-v4-Invarianten), **Desktop/Tray/Win11-Autostart-Konfiguration**, DE/EN- & Hell/Dunkel-Einstellungen, JSON/CSV/Markdown-Exporte, **MV3-ZIP-Generator** und **1-Click Windows EXE Builder**. |
+| **4. DSGVO & Consent-Autopilot (MAPE-K)** | Vollautomatischer, 100 % legaler Closed-Loop-Regelkreis nach **DSGVO Art. 21 Abs. 5 / Art. 7 Abs. 3 & TDDDG § 25** (GPC/ADPC, Same-Site-1P-Referer-Hygiene, Universal-CMP- & **CFI**-Diagnose, Negative-Guard Auto-Reject, **`SCROLL_UNLOCK`**, **`OVERLAY_UNBLOCK`**, **`STALL_RECOVERY`** mit max. **1× Reload / 10 Min. (`SAFE_FALLBACK`)**, **Ephemeral Tab-Close Auto-Purge** ohne Paywall-Umgehung sowie Zero-PII Art.-21-Dossier-Export). *Hinweis: Technisches Datenschutz-Werkzeug, keine Rechtsberatung.* |
+| **5. Fixes, Regeln & A/B-Benchmark** | Wissenschaftliche Profile (`conservative`, `balanced`, `strict`), Scheduler, Safe-Domain-Whitelist, Custom-DNR-Editor sowie reproduzierbarer **Welch's t-Test** mit Freiheitsgraden ($\nu$), exaktem $p$-Wert, **Cohen's $d$**, **Hedges' $g$**, **95 %-Konfidenzintervall** und deterministischem **Mulberry32-Seed**. |
+| **6. Time-Machine (Rollback Ledger)** | Kryptografisch verkettete Transaktionshistorie mit `preState`/`postState`-Diff, integritätsgeprüftem Rollback, Domain-Quarantäne, Manuell-Checkpoints sowie Tamper- & Reseal-Labor. |
+| **7. Self-Test & Export** | Integrierte 10-Punkte-Selbsttest-Suite (inkl. NIST `"abc"` SHA-256-Testvektor, SWDM v4, Welch t-Test, MAPE-K Consent-Autopilot, Cross-Browser-Compat, Overlay-/Scroll-Unblock & `SAFE_FALLBACK`), **Desktop/Tray/Win11-Autostart-Konfiguration**, DE/EN- & Hell/Dunkel-Einstellungen, JSON/CSV/Markdown-Exporte, **Chromium-MV3- & Firefox-WebExtension-ZIP-Generator** sowie **1-Click Windows EXE Builder**. |
 
 ---
 
@@ -102,12 +103,19 @@ Alle Details zu Partner-Center-Identität, Altersfreigabe (`USK 0 / IARC 3+`) un
 
 ---
 
-## Manifest-V3-Erweiterung installieren
+## Cross-Browser-Erweiterung installieren (Chromium & Firefox)
 
+### Option A: Mozilla Firefox (`aether-firefox-extension.zip`)
+1. Im Tab **Self-Test & Export** auf **„Firefox-Extension (.zip)“** klicken und `aether-firefox-extension.zip` vollständig entpacken.
+2. In Firefox die Adresse **`about:debugging#/runtime/this-firefox`** aufrufen.
+3. Auf **„Temporäres Add-on laden…“** klicken und im entpackten Ordner die Datei **`manifest.json`** auswählen.
+4. Über **`Alt + Shift + S`** öffnet sich die native **Firefox Sidebar** (`sidebar_action`), `all_frames: true` greift auch in eingebettete CMP-Iframes, `browser.webRequest` / DNR setzt `Sec-GPC: 1`, `Referer` wird ausschließlich auf Cross-Site-Drittanbieter-Requests entfernt (Same-Site-Navigation bleibt intakt), `SCROLL_UNLOCK` / `OVERLAY_UNBLOCK` / `STALL_RECOVERY` entsperren blockierte Rubriken (max. 1× Reload / 10 Min.), und beim Schließen des letzten Same-Site-Tabs bereinigt `browsingData.remove({ hostnames })` den Ephemeral-Container. Über **„Sperren jetzt prüfen & lösen“** in der Sidebar lässt sich die Entsperrung auch manuell auslösen.
+
+### Option B: Chrome / Edge / Brave (`aether-mv3-extension.zip`)
 1. Im Tab **Self-Test & Export** auf **„MV3-Extension (.zip)“** klicken und die Datei `aether-mv3-extension.zip` entpacken.
 2. In Chrome, Edge oder Brave `chrome://extensions` öffnen.
 3. **Entwicklermodus** aktivieren → **„Entpackte Erweiterung laden“** wählen → entpackten Ordner selektieren.
-4. Die exportierten `rules/aether_dnr_rules.json` enthalten ausschließlich aktive Regeln (pausierte Regeln liegen getrennt in `rules/aether_dnr_paused_rules.json`), berücksichtigen `main_frame` bei Query-Stripping sowie `excludedInitiatorDomains` & `excludedRequestDomains` für alle Safe-Domains und sind strikt MV3-CSP-konform.
+4. **`Alt + Shift + S`** öffnet das native Side Panel; `all_frames: true` + `match_origin_as_fallback` arbeiten in Frames & Shadow DOM. Die exportierten `rules/aether_dnr_rules.json` & `rules/aether_privacy_signals.json` enthalten ausschließlich aktive Regeln (pausierte Regeln liegen getrennt in `rules/aether_dnr_paused_rules.json`), senden `Sec-GPC: 1` (optional `ADPC`), bereinigen `Referer` ausschließlich bei `domainType: "thirdParty"`, schützen Safe-Domains und aktivieren den autonomen MAPE-K Consent-Autopiloten inkl. `OVERLAY_UNBLOCK`, `SCROLL_UNLOCK`, `STALL_RECOVERY` & Ephemeral Tab-Close Auto-Purge.
 
 ---
 

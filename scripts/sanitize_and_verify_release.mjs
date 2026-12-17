@@ -174,43 +174,55 @@ function decodeZipTextEntries(zipBuffer, zipLabel, findings) {
   return entryCount;
 }
 
-function inspectGeneratedZips(findings) {
-  const tsxBin = path.join(
-    rootDir,
-    'node_modules',
-    '.bin',
-    process.platform === 'win32' ? 'tsx.cmd' : 'tsx'
-  );
-  if (!fs.existsSync(tsxBin)) {
-    throw new Error(`tsx binary not found at ${tsxBin}. Run npm install first.`);
+function resolveTsxCli(repoRoot = rootDir) {
+  const tsxPkgPath = path.resolve(repoRoot, 'node_modules', 'tsx', 'package.json');
+  if (!fs.existsSync(tsxPkgPath)) {
+    throw new Error(`tsx package not found at ${tsxPkgPath}. Run npm install first.`);
   }
+  const tsxPkg = JSON.parse(fs.readFileSync(tsxPkgPath, 'utf8'));
+  const binRel = typeof tsxPkg.bin === 'string' ? tsxPkg.bin : tsxPkg.bin?.tsx;
+  if (!binRel) {
+    throw new Error(`Unable to resolve tsx CLI entry from ${tsxPkgPath}.`);
+  }
+  const tsxCliPath = path.resolve(path.dirname(tsxPkgPath), binRel);
+  if (!fs.existsSync(tsxCliPath)) {
+    throw new Error(`tsx CLI file not found at ${tsxCliPath}. Run npm install first.`);
+  }
+  return tsxCliPath;
+}
+
+function inspectGeneratedZips(findings) {
+  const tsxCliPath = resolveTsxCli(rootDir);
 
   const inlineScript = [
     "import fs from 'node:fs';",
-    "import { createInitialDataset, createInitialLedgerState } from './src/core/auditEngine';",
+    "import { createInitialLedgerState } from './src/core/auditEngine';",
     "import { buildMv3ExtensionPackageEntries, buildUncompressedZip } from './src/core/mv3Bundle';",
     "import { buildDesktopExeBuilderZip } from './src/core/desktopExeBundle';",
     'const ledger = createInitialLedgerState();',
-    'const mv3 = buildUncompressedZip(buildMv3ExtensionPackageEntries({ whitelists: ledger.whitelists, dynamicRules: ledger.dynamicRules }));',
+    "const mv3 = buildUncompressedZip(buildMv3ExtensionPackageEntries({ whitelists: ledger.whitelists, dynamicRules: ledger.dynamicRules, targetBrowser: 'chromium' }));",
+    "const ffZip = buildUncompressedZip(buildMv3ExtensionPackageEntries({ whitelists: ledger.whitelists, dynamicRules: ledger.dynamicRules, targetBrowser: 'firefox' }));",
     "const pySource = fs.readFileSync('./build_aether_exe.py', 'utf8');",
     "const batSource = fs.readFileSync('./BUILD_AETHER_EXE.bat', 'utf8');",
     "const htmlSource = fs.existsSync('./aether_hygiene_engine.html') ? fs.readFileSync('./aether_hygiene_engine.html', 'utf8') : fs.readFileSync('./index.html', 'utf8');",
     "const exeZip = buildDesktopExeBuilderZip({ config: { mode: 'webview', exeName: 'AETHER-Hygiene-Engine', autoInstallDeps: true }, builderScriptSource: pySource, oneClickBatSource: batSource, standaloneHtmlContent: htmlSource });",
-    'console.log(JSON.stringify({ mv3B64: Buffer.from(mv3).toString("base64"), exeZipB64: Buffer.from(exeZip).toString("base64") }));',
+    'console.log(JSON.stringify({ mv3B64: Buffer.from(mv3).toString("base64"), ffB64: Buffer.from(ffZip).toString("base64"), exeZipB64: Buffer.from(exeZip).toString("base64") }));',
   ].join('\n');
 
-  const rawOut = execFileSync(tsxBin, ['-e', inlineScript], {
+  const rawOut = execFileSync(process.execPath, [tsxCliPath, '-e', inlineScript], {
     cwd: rootDir,
     encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
+    maxBuffer: 64 * 1024 * 1024,
   });
   const parsed = JSON.parse(rawOut.trim().split('\n').pop());
   const mv3Buf = Buffer.from(parsed.mv3B64, 'base64');
+  const ffBuf = Buffer.from(parsed.ffB64, 'base64');
   const exeBuf = Buffer.from(parsed.exeZipB64, 'base64');
 
   const mv3Count = decodeZipTextEntries(mv3Buf, 'aether-mv3-extension.zip', findings);
+  const ffCount = decodeZipTextEntries(ffBuf, 'aether-firefox-extension.zip', findings);
   const exeCount = decodeZipTextEntries(exeBuf, 'aether-exe-builder.zip', findings);
-  return { mv3Count, exeCount };
+  return { mv3Count, ffCount, exeCount };
 }
 
 function main() {
@@ -250,7 +262,7 @@ function main() {
   }
 
   console.log(
-    `[verify:privacy] PASSED: 0 emails, 0 user paths, 0 secrets, 0 Studio traces, 0 external CDNs across ${scannedTextFiles} text files + ${zipStats.mv3Count} MV3 ZIP entries + ${zipStats.exeCount} EXE-Builder ZIP entries.`
+    `[verify:privacy] PASSED: 0 emails, 0 user paths, 0 secrets, 0 Studio traces, 0 external CDNs across ${scannedTextFiles} text files + ${zipStats.mv3Count} Chromium ZIP entries + ${zipStats.ffCount} Firefox ZIP entries + ${zipStats.exeCount} EXE-Builder ZIP entries.`
   );
 }
 

@@ -8,7 +8,7 @@ Diese Anleitung richtet sich sowohl an Endanwender (Windows Desktop / Microsoft 
 ## Inhaltsverzeichnis
 1. [Installation & Startoptionen](#1-installation--startoptionen)
 2. [System-Tray, Minimieren & Windows-11-Autostart](#2-system-tray-minimieren--windows-11-autostart)
-3. [Die 6 Module im Detail](#3-die-6-module-im-detail)
+3. [Die 7 Module im Detail](#3-die-7-module-im-detail)
 4. [Tastenkürzel & Notfall-Schutz (Panic Circuit Breaker)](#4-tastenkürzel--notfall-schutz-panic-circuit-breaker)
 5. [Wissenschaftliche Methodik & Formeln](#5-wissenschaftliche-methodik--formeln)
 6. [Fehlerbehebung (FAQ)](#6-fehlerbehebung-faq)
@@ -29,9 +29,10 @@ Sie können AETHER auf vier Wegen nutzen — alle Varianten arbeiten **100 % lok
    - In der Web-App unter **Self-Test & Export** auf **„1-Click Windows EXE Builder herunterladen“** klicken.
    - ZIP vollständig entpacken und per Doppelklick auf **`BUILD_AETHER_EXE.bat`** starten.
    - Das Skript erkennt oder installiert Python 3.10+, richtet eine isolierte `.venv_build` ein und erzeugt `dist\AETHER-Hygiene-Engine.exe` inkl. SHA-256-Prüfsumme.
-4. **Offline Browser-HTML & Manifest-V3-Erweiterung:**
+4. **Offline Browser-HTML & Cross-Browser-Erweiterung (Chromium MV3 & Firefox WebExtension):**
    - Öffnen Sie `aether_hygiene_engine.html` direkt in Chrome, Edge, Brave oder Firefox.
-   - Laden Sie im Tab **Self-Test & Export** das Paket `aether-mv3-extension.zip`, entpacken es und laden es unter `chrome://extensions` (*Entwicklermodus → Entpackte Erweiterung laden*).
+   - **Chrome / Edge / Brave:** Im Tab **Self-Test & Export** `aether-mv3-extension.zip` laden, entpacken und unter `chrome://extensions` (*Entwicklermodus → Entpackte Erweiterung laden*) selektieren.
+   - **Mozilla Firefox:** Im Tab **Self-Test & Export** `aether-firefox-extension.zip` laden, entpacken, **`about:debugging#/runtime/this-firefox`** öffnen → **„Temporäres Add-on laden…“** → `manifest.json` wählen. Die Firefox-Sidebar startet direkt per **`Alt + Shift + S`**.
 
 ---
 
@@ -67,7 +68,7 @@ In der Windows-Desktop- und Store-Version integriert sich AETHER nativ in den Wi
 
 ---
 
-## 3. Die 6 Module im Detail
+## 3. Die 7 Module im Detail
 
 1. **Mission Control:**
    - Zeigt den **Global Browser Health Index**, Live-Telemetrie des laufenden Browsers (DOM-Knoten, DOM-Tiefe, Transfergröße, LoAF-Blockadezeit, bfcache-Status) und die **SWDM-v4-Emissionsbilanz** über 4 Segmente (DC Ops, Netzwerk Ops, Endgeräte Ops, Graue Energie).
@@ -83,15 +84,23 @@ In der Windows-Desktop- und Store-Version integriert sich AETHER nativ in den Wi
      - **K3 Konditional** (Komfort-/Analytics-Ressourcen)
      - **K4 Redundant / Defekt** (Endlos-Error-Loops, Dead Beacons, hoher Main-Thread-Bloat)
    - Enthält Filter nach Herkunft/Kategorie, CDP-Coverage-Ansicht sowie Hygiene für **Erweiterungen**, **Cookies/Storage** und **Lesezeichen**.
-4. **Fixes, Regeln & A/B-Benchmark:**
+4. **DSGVO & Consent-Autopilot (MAPE-K):**
+   - Arbeitet vollautomatisch im geschlossenen **MAPE-K-Regelkreis** (*Monitor → Analyze → Plan → Execute → Knowledge/SHA-256*) und setzt ausschließlich legale Datenschutzrechte durch (**DSGVO Art. 21 Abs. 5**, **Art. 7 Abs. 3**, **TDDDG § 25**, **EDPB 03/2022 & 08/2024**):
+     - **Standardisierte Signale & Anti-Breakage:** Sendet `Sec-GPC: 1` (`navigator.globalPrivacyControl = true` in der `MAIN`-World, optional `ADPC: withdraw=*, object=*`) und bereinigt den `Referer`-Header **ausschließlich** bei `domainType: "thirdParty"` (Erstanbieter-Prüfungen wie Sourcepoint/Contentpass bleiben intakt).
+     - **Universal-CMP- & Dark-Pattern-Analyse:** Erkennt IAB TCF v2.2, Usercentrics (inkl. Shadow-DOM), OneTrust, Cookiebot, Didomi, Borlabs, Complianz, Real Cookie Banner, Quantcast, TrustArc, Klaro! und Sourcepoint/Contentpass und berechnet den **Consent-Fairness-Index (CFI, 0–100)**.
+     - **Auto-Reject, `SCROLL_UNLOCK` & `OVERLAY_UNBLOCK`:** Lehnt legitime Banner (1-stufig oder 2-stufig über *Einstellungen → Speichern ohne Auswahl*, inkl. Iframes via `all_frames: true` und tiefes offenes Shadow DOM) ab. Neutralisiert verwaiste Vollbild-Backdrops (`.sp_veil`, `.onetrust-pc-dark-filter`, `.didomi-popup-backdrop`, `#uc-overlay`, `pointer-events: none` + `!important`-Scroll-Freigabe auf `html`/`body`/`#__next`/`<main>`) ohne Paywalls/Pur-Abo-Tore zu umgehen oder Artikelinhalte zu löschen. Der harte **Negative-Guard** klickt niemals auf *Akzeptieren / Zustimmen / Abo / Kaufen*.
+     - **Selbstheilendes `STALL_RECOVERY` & `SAFE_FALLBACK` (Anti-Loop 1×/10m):** Bei hängenden CMP-Frames (`> 2500 ms`), leer bleibenden dynamischen Rubriken (z. B. `pnp.de`-Polizeiberichte nach `> 1800 ms`, SPA-Navigation via `history.pushState`/`popstate`) oder Blocker-Kollisionen entsperrt AETHER das DOM, weckt Lazy-Loader per `resize`/`scroll`/`aether:rubric-unblock` und lädt maximal **1× innerhalb von 10 Minuten** sauber neu; bei erneutem Stall greift automatisch `SAFE_FALLBACK` (`ORACLE_ROLLBACK`, keine Reload-Schleife). Über **„Sperren jetzt prüfen & lösen“** im Side Panel / Popup lässt sich dies zusätzlich manuell anstoßen.
+     - **Ephemeral Tab-Isolation (Auto-Purge bei Pay-or-Okay):** Keine Paywall-/Pur-Abo-Umgehung! Stattdessen schaltet AETHER bei *Pay-or-Okay*-Seiten automatisch **Auto-Purge beim Tab-Schließen** scharf und löscht nach dem Schließen des **letzten Same-Site-Tabs** der Domain (Subpage-Navigation wie `pnp.de` ↔ `www.pnp.de` bleibt geschützt) alle gesetzten Cookies (`cookieStoreId`-aware unter Firefox), `localStorage`, `indexedDB` und `cache` / `cacheStorage` rückstandslos (Safe-Domains/K1 bleiben streng ausgenommen).
+     - **Zero-PII Art.-21-Dossier:** Exportiert einen technischen Messbefund samt Muster-Widerspruch nach Art. 21 Abs. 1 & 2 DSGVO mit neutralen Platzhaltern (`[Ihr Name]`). *Hinweis: AETHER ist ein technisches Datenschutz-Werkzeug und keine Rechtsberatung.*
+5. **Fixes, Regeln & A/B-Benchmark:**
    - Konfigurieren Sie das Automationsprofil (`conservative`, `balanced`, `strict`), verwalten die **Safe-Domain-Whitelist** (z. B. `sparkasse.de`, `accounts.google.com`) und erstellen eigene **DNR-Regeln** (`block`, `redirect` inkl. `queryTransform`, `modifyHeaders`).
    - Im **Wissenschaftlichen A/B-Benchmark** messen Sie mit reproduzierbarem **Mulberry32-Seed** den Vorher/Nachher-Unterschied per **Welch's t-Test** (Freiheitsgrade $\nu$, exakter $p$-Wert, Cohen's $d$, Hedges' $g$, 95 %-Konfidenzintervall).
-5. **Time-Machine (Rollback Ledger):**
-   - Jede Änderung erzeugt eine unveränderliche Transaktion mit `preState`/`postState`, parent-Verlinkung und **FIPS 180-4 SHA-256** Hash-Kette.
+6. **Time-Machine (Rollback Ledger):**
+   - Jede Änderung — einschließlich autonomer Autopilot-Aktionen (`AUTO_REJECT`, `AUTO_HEAL_SCOPED_UNBLOCK`, `AUTO_ARM_EPHEMERAL`, `AUTO_PURGE_EXECUTED`, `ORACLE_ROLLBACK`) — erzeugt eine unveränderliche Transaktion mit `preState`/`postState`, parent-Verlinkung und **FIPS 180-4 SHA-256** Hash-Kette.
    - Sie können jederzeit zu einem früheren Zustand zurückrollen, Domains aus der automatischen Quarantäne entlassen oder im **Tamper- & Reseal-Labor** Manipulationen simulieren und die Integritätsprüfung testen.
-6. **Self-Test & Export:**
-   - Startet die **5-Punkte-Selbsttest-Suite** (FIPS-180-4 NIST `"abc"`-Vektor, 2PC-Canary, SWDM-v4-Testvektoren, Welch-t-Test, Panic-Symmetrie).
-   - Ermöglicht den Wechsel zwischen **Deutsch / Englisch**, **Hell / Dunkel**, die Desktop-/Tray-/Autostart-Konfiguration, den Export von **JSON / CSV / Markdown**-Berichten, der **MV3-Extension (`.zip`)** sowie des **1-Click Windows EXE Builders (`aether-exe-builder.zip`)**.
+7. **Self-Test & Export:**
+   - Startet die **10-Punkte-Selbsttest-Suite** (FIPS-180-4 NIST `"abc"`-Vektor, 2PC-Canary, SWDM-v4-Testvektoren, Welch-t-Test, Panic-Symmetrie, MAPE-K Consent-Autopilot, MV3 Privacy Signals, Cross-Browser Compat Firefox/Chromium, Dynamic Portal Anti-Stall & Overlay-/Scroll-Unblock + `SAFE_FALLBACK`).
+   - Ermöglicht den Wechsel zwischen **Deutsch / Englisch**, **Hell / Dunkel**, die Desktop-/Tray-/Autostart-Konfiguration, den Export von **JSON / CSV / Markdown**-Berichten, der **Chromium-MV3- & Firefox-Extension (`.zip`)** sowie des **1-Click Windows EXE Builders (`aether-exe-builder.zip`)**.
 
 ---
 
@@ -113,6 +122,8 @@ In der Windows-Desktop- und Store-Version integriert sich AETHER nativ in den Wi
   - Betriebsenergie pro GB: $0.055 \cdot (1 - g) + 0.059 + 0.080\,\text{kWh}$
   - Graue Energie pro GB: $0.012 + 0.013 + 0.081\,\text{kWh}$
   - Referenzwerte bei $1.0\,\text{GB}$ ($0\%$ Wiederkehrer): **$148.200\,\text{g}\,\text{CO}_2\text{e}$** ($g=0$) bzw. **$121.030\,\text{g}\,\text{CO}_2\text{e}$** ($g=1$).
+- **Consent-Fairness-Index (CFI, $0$–$100$):**
+  $$\text{CFI} = \operatorname{clamp}_{[0, 100]}\!\Big(100 - 15 \cdot \max(0, \Delta k) - 25 \cdot \mathbb{1}_{\text{noFirstLayerReject}} - 20 \cdot \min(2, N_{\text{pre}}) - 10 \cdot \mathbb{1}_{\text{visualNudging}} - 15 \cdot \mathbb{1}_{\text{payOrOkay}}\Big)$$
 - **Statistik:** Zweiseitiger Welch-t-Test über regularisierte unvollständige Betafunktion $I_x(\nu/2, 1/2)$ mit Null-Varianz-Schutz.
 - **Kryptografie:** FIPS 180-4 SHA-256 (`crypto.subtle` + deterministischer UTF-8-Pure-TS-Fallback) über kanonisches JSON (`stableStringify`).
 

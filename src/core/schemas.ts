@@ -41,7 +41,9 @@ export interface DnrRuleDraft {
   };
   condition: {
     urlFilter?: string;
+    domainType?: 'firstParty' | 'thirdParty';
     initiatorDomains?: string[];
+    requestDomains?: string[];
     resourceTypes?: string[];
   };
 }
@@ -313,6 +315,140 @@ export interface PrePanicSnapshot {
   findings: AuditFinding[];
 }
 
+export type PageConsentState =
+  | 'SAFE_DOMAIN'
+  | 'STANDARD_CMP_REJECTABLE'
+  | 'CMP_BREAKAGE_DETECTED'
+  | 'PAY_OR_OKAY_WALL'
+  | 'CLEAN_NO_CMP';
+
+export type CmpVendor =
+  | 'IAB_TCF_V22'
+  | 'USERCENTRICS'
+  | 'ONETRUST'
+  | 'COOKIEBOT'
+  | 'DIDOMI'
+  | 'BORLABS'
+  | 'COMPLIANZ'
+  | 'REAL_COOKIE_BANNER'
+  | 'QUANTCAST'
+  | 'TRUSTARC'
+  | 'KLARO'
+  | 'SOURCEPOINT_CONTENTPASS'
+  | 'NONE';
+
+export type AutopilotAction =
+  | 'NO_OP'
+  | 'AUTO_REJECT'
+  | 'AUTO_HEAL_SCOPED_UNBLOCK'
+  | 'AUTO_ARM_EPHEMERAL'
+  | 'AUTO_PURGE_EXECUTED'
+  | 'ORACLE_ROLLBACK'
+  | 'PASSIVE_GPC_ONLY';
+
+export interface ConsentFairnessBreakdown {
+  base: number;
+  clickAsymmetryPenalty: number;
+  noFirstLayerRejectPenalty: number;
+  preConsentPenalty: number;
+  visualNudgingPenalty: number;
+  payOrOkayPenalty: number;
+}
+
+export interface ConsentFairnessResult {
+  score: number;
+  grade: 'A' | 'B' | 'C' | 'D' | 'F';
+  breakdown: ConsentFairnessBreakdown;
+}
+
+export interface AutoHealOriginEntry {
+  origin: string;
+  lastReloadAt: number;
+  reloadCountInWindow: number;
+  expiresAt: number;
+  scopedRuleId: number;
+  cmpScriptDomain: string;
+}
+
+export interface EphemeralOriginEntry {
+  origin: string;
+  armedAt: number;
+  reason: 'PAY_OR_OKAY_WALL';
+  openTabsCount: number;
+  badgeTextDe: string;
+  badgeTextEn: string;
+}
+
+export type BrowserRuntimeMode = 'chromium-mv3' | 'firefox' | 'web-lab';
+
+export type ActiveDomainMeasure =
+  | 'NO_OP'
+  | 'CMP_HEAL'
+  | 'OVERLAY_UNBLOCK'
+  | 'SCROLL_UNLOCK'
+  | 'STALL_RECOVERY'
+  | 'REFERER_HYGIENE'
+  | 'PURGE_SCHEDULED';
+
+export type StallDiagnosticReason =
+  | 'none'
+  | 'blocker_collision'
+  | 'missing_element_timeout'
+  | 'anti_breakage_fallback';
+
+export interface ConsentAutopilotRecord {
+  id: string;
+  origin: string;
+  url: string;
+  scenarioLabelDe: string;
+  scenarioLabelEn: string;
+  timestamp: number;
+  cmpVendor: CmpVendor;
+  pageState: PageConsentState;
+  action: AutopilotAction;
+  cfi: ConsentFairnessResult;
+  clickAsymmetryDeltaK: number;
+  noFirstLayerReject: boolean;
+  preConsentThirdPartyCount: number;
+  visualNudging: boolean;
+  payOrOkayDetected: boolean;
+  scrollRepaired: boolean;
+  gpcHeaderActive: boolean;
+  adpcHeaderActive: boolean;
+  firstPartyRefererPreserved: boolean;
+  postVerificationPassed: boolean;
+  ephemeralArmed: boolean;
+  ephemeralPurged: boolean;
+  selectedButtonLabel: string | null;
+  negativeGuardBlockedCount: number;
+  sha256Hash: string;
+  txId: string | null;
+  notesDe: string;
+  notesEn: string;
+  runtimeMode?: BrowserRuntimeMode;
+  activeMeasures?: ActiveDomainMeasure[];
+  stallDiagnosis?: StallDiagnosticReason;
+  dynamicSectionRecovered?: boolean;
+  sameSiteRefererPreserved?: boolean;
+  overlayUnblocked?: boolean;
+  resolvedLocksCount?: number;
+  contentLoopActive?: boolean;
+  lastTickAt?: number;
+  reloadLimitReached?: boolean;
+  safeFallbackActive?: boolean;
+}
+
+export interface ConsentAutopilotState {
+  autopilotEnabled: boolean;
+  gpcEnabled: boolean;
+  adpcEnabled: boolean;
+  thirdPartyRefererStripOnly: boolean;
+  ephemeralOrigins: Record<string, EphemeralOriginEntry>;
+  autoHealHistory: Record<string, AutoHealOriginEntry>;
+  records: ConsentAutopilotRecord[];
+  lastCycleAt: number | null;
+}
+
 export interface AppState {
   version: number;
   locale: Locale;
@@ -339,4 +475,6 @@ export interface AppState {
   permissions: PermissionAuditItem[];
   abBenchmarks: AbBenchmarkResult[];
   eventLogs: SystemEventLog[];
+  consentAutopilot?: ConsentAutopilotState;
 }
+

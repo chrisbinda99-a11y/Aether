@@ -6,6 +6,7 @@ import {
   Network,
   PanelRight,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -16,6 +17,7 @@ export type NavTabId =
   | 'mission'
   | 'radar'
   | 'audit'
+  | 'consent'
   | 'fixes'
   | 'timemachine'
   | 'selftest';
@@ -26,6 +28,7 @@ interface SidebarProps {
   locale: Locale;
   activeCanariesCount: number;
   openFindingsCount: number;
+  autopilotEnabled?: boolean;
   panicModeActive: boolean;
   onOpenSidePanel: () => void;
   onTriggerPanic: () => void;
@@ -39,6 +42,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   locale,
   activeCanariesCount,
   openFindingsCount,
+  autopilotEnabled = true,
   panicModeActive,
   onOpenSidePanel,
   onTriggerPanic,
@@ -55,6 +59,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: t.nav.audit,
       icon: <ShieldAlert className="w-4 h-4 shrink-0" />,
       meta: openFindingsCount > 0 ? String(openFindingsCount) : undefined,
+    },
+    {
+      id: 'consent',
+      label: t.nav.consent,
+      icon: <ShieldCheck className="w-4 h-4 shrink-0" />,
+      meta: autopilotEnabled ? (locale === 'de' ? 'AN' : 'ON') : locale === 'de' ? 'AUS' : 'OFF',
     },
     {
       id: 'fixes',

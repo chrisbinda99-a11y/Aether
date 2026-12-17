@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AuditDeepCleanView } from './components/AuditDeepCleanView';
+import { ConsentAutopilotView } from './components/ConsentAutopilotView';
 import { DryRunModal } from './components/DryRunModal';
 import { FixBenchmarkCenterView } from './components/FixBenchmarkCenterView';
 import { MissionControlView } from './components/MissionControlView';
@@ -10,6 +11,11 @@ import { type NavTabId, Sidebar } from './components/Sidebar';
 import { SidePanelCockpit } from './components/SidePanelCockpit';
 import { TimeMachineView } from './components/TimeMachineView';
 import { TopBar } from './components/TopBar';
+import {
+  createInitialConsentAutopilotState,
+  executeEphemeralTabClosePurge,
+  runFullScenarioAutopilotPass,
+} from './core/consentAutopilot';
 import {
   type LiveTelemetrySnapshot,
   collectLiveBrowserTelemetry,
@@ -102,11 +108,12 @@ function buildDefaultState(): AppState {
     activeCanaries: [],
     quarantineList: [],
     abBenchmarks: [],
+    consentAutopilot: createInitialConsentAutopilotState(),
     eventLogs: [
       makeEventLog(
         'INIT',
-        'AETHER Engine initialisiert (LoAF, SWDM v4, Safe-Domain-Guard aktiv).',
-        'AETHER Engine initialized (LoAF, SWDM v4, Safe-Domain Guard active).'
+        'AETHER Engine initialisiert (LoAF, SWDM v4, Safe-Domain-Guard, MAPE-K Consent-Autopilot aktiv).',
+        'AETHER Engine initialized (LoAF, SWDM v4, Safe-Domain Guard, MAPE-K Consent Autopilot active).'
       ),
     ],
     ...dataset,
@@ -129,6 +136,7 @@ function loadPersistedState(): AppState {
         returnVisitorRatio: parsed.returnVisitorRatio ?? fallback.returnVisitorRatio,
         dataCacheRatio: parsed.dataCacheRatio ?? fallback.dataCacheRatio,
         prePanicSnapshot: parsed.prePanicSnapshot ?? null,
+        consentAutopilot: parsed.consentAutopilot ?? fallback.consentAutopilot,
         eventLogs: Array.isArray(parsed.eventLogs) ? parsed.eventLogs : fallback.eventLogs,
         onboardingCompleted: autostart ? true : Boolean(parsed.onboardingCompleted),
       };
@@ -149,6 +157,8 @@ export default function App() {
   const [dryRunPreview, setDryRunPreview] = useState<DryRunPreview | null>(null);
   const [sidePanelOpen, setSidePanelOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [autopilotLiveTick, setAutopilotLiveTick] = useState(false);
+  const [autopilotRunning, setAutopilotRunning] = useState(false);
   const [desktopStatus, setDesktopStatus] = useState<DesktopStatusPayload>(() =>
     mergeDesktopSettings(DEFAULT_DESKTOP_STATUS, loadLocalDesktopPreferences())
   );
@@ -1020,6 +1030,141 @@ export default function App() {
     }
   };
 
+  const handleRunAutopilotCycle = useCallback(async () => {
+    setAutopilotRunning(true);
+    try {
+      const currentAutopilot = state.consentAutopilot ?? createInitialConsentAutopilotState();
+      const res = await runFullScenarioAutopilotPass({
+        autopilotState: currentAutopilot,
+        ledgerState: state.ledgerState,
+        transactions: state.transactions,
+        quarantineList: state.quarantineList,
+        tabs: state.tabs,
+      });
+      setState((prev) => ({
+        ...prev,
+        consentAutopilot: res.nextAutopilotState,
+        ledgerState: res.nextLedgerState,
+        transactions: res.nextTransactions,
+        quarantineList: res.nextQuarantineList,
+        eventLogs: [
+          makeEventLog(
+            'MAPE-K',
+            `DSGVO-Autopilot-Zyklus abgeschlossen: ${res.executedRecords.length} Szenarien geprüft & SHA-256-versiegelt.`,
+            `GDPR Autopilot cycle complete: ${res.executedRecords.length} scenario(s) evaluated & SHA-256 sealed.`
+          ),
+          ...prev.eventLogs,
+        ].slice(0, 40),
+      }));
+    } finally {
+      setAutopilotRunning(false);
+    }
+  }, [
+    state.consentAutopilot,
+    state.ledgerState,
+    state.transactions,
+    state.quarantineList,
+    state.tabs,
+  ]);
+
+  useEffect(() => {
+    const recordsLen = state.consentAutopilot?.records.length ?? 0;
+    const enabled = state.consentAutopilot?.autopilotEnabled ?? true;
+    if (recordsLen === 0 && enabled && !autopilotRunning) {
+      void handleRunAutopilotCycle();
+    }
+  }, [
+    state.consentAutopilot?.records.length,
+    state.consentAutopilot?.autopilotEnabled,
+    autopilotRunning,
+    handleRunAutopilotCycle,
+  ]);
+
+  useEffect(() => {
+    if (!autopilotLiveTick) return;
+    const id = window.setInterval(() => {
+      if (!autopilotRunning) {
+        void handleRunAutopilotCycle();
+      }
+    }, 6000);
+    return () => window.clearInterval(id);
+  }, [autopilotLiveTick, autopilotRunning, handleRunAutopilotCycle]);
+
+  const handleToggleAutopilot = useCallback(() => {
+    setState((prev) => {
+      const current = prev.consentAutopilot ?? createInitialConsentAutopilotState();
+      const nextEnabled = !current.autopilotEnabled;
+      return {
+        ...prev,
+        consentAutopilot: { ...current, autopilotEnabled: nextEnabled },
+        eventLogs: [
+          makeEventLog(
+            'MAPE-K',
+            `DSGVO-Consent-Autopilot ${nextEnabled ? 'aktiviert' : 'pausiert'}.`,
+            `GDPR Consent Autopilot ${nextEnabled ? 'enabled' : 'paused'}.`
+          ),
+          ...prev.eventLogs,
+        ].slice(0, 40),
+      };
+    });
+  }, []);
+
+  const handleSimulateTabClosePurge = useCallback(
+    async (origin: string) => {
+      const currentAutopilot = state.consentAutopilot ?? createInitialConsentAutopilotState();
+      const res = await executeEphemeralTabClosePurge({
+        origin,
+        remainingTabsCount: 0,
+        autopilotState: currentAutopilot,
+        ledgerState: state.ledgerState,
+        transactions: state.transactions,
+        tabs: state.tabs,
+      });
+      setState((prev) => ({
+        ...prev,
+        consentAutopilot: {
+          ...res.nextAutopilotState,
+          records: res.nextAutopilotState.records.map((r) =>
+            r.origin === origin && res.purged
+              ? {
+                  ...r,
+                  action: 'AUTO_PURGE_EXECUTED',
+                  ephemeralArmed: false,
+                  ephemeralPurged: true,
+                  sha256Hash: res.tx?.sha256Hash ?? r.sha256Hash,
+                }
+              : r
+          ),
+        },
+        ledgerState: res.nextLedgerState,
+        transactions: res.nextTransactions,
+        eventLogs: [
+          makeEventLog(
+            'EPHEMERAL-PURGE',
+            res.purged
+              ? `Tab-Close Auto-Purge für ${origin} ausgeführt & SHA-256-versiegelt.`
+              : `Auto-Purge für ${origin} übersprungen (${res.reason}).`,
+            res.purged
+              ? `Tab-Close Auto-Purge executed for ${origin} & SHA-256 sealed.`
+              : `Auto-Purge skipped for ${origin} (${res.reason}).`
+          ),
+          ...prev.eventLogs,
+        ].slice(0, 40),
+      }));
+      setBannerMessage({
+        tone: res.purged ? 'success' : 'info',
+        text: res.purged
+          ? state.locale === 'de'
+            ? `Ephemeral Auto-Purge für ${origin} rückstandslos ausgeführt & versiegelt.`
+            : `Ephemeral Auto-Purge executed cleanly & sealed for ${origin}.`
+          : state.locale === 'de'
+            ? `Origin ${origin} geschützt oder nicht im Ephemeral-Modus (${res.reason}).`
+            : `Origin ${origin} protected or not armed (${res.reason}).`,
+      });
+    },
+    [state.consentAutopilot, state.ledgerState, state.transactions, state.tabs, state.locale]
+  );
+
   return (
     <div className="min-h-screen h-screen flex bg-slate-50 dark:bg-[#07090E] text-slate-900 dark:text-slate-100 overflow-hidden">
       <Sidebar
@@ -1035,6 +1180,7 @@ export default function App() {
             (f) => f.status === 'open' && f.classification !== 'essential'
           ).length
         }
+        autopilotEnabled={state.consentAutopilot?.autopilotEnabled ?? true}
         panicModeActive={state.panicModeActive}
         onOpenSidePanel={() => setSidePanelOpen(true)}
         onTriggerPanic={() => void handleTriggerPanic()}
@@ -1206,6 +1352,49 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'consent' && (
+              <ConsentAutopilotView
+                state={state}
+                liveTickEnabled={autopilotLiveTick}
+                runningCycle={autopilotRunning}
+                onToggleAutopilot={handleToggleAutopilot}
+                onToggleGpc={() =>
+                  setState((prev) => {
+                    const current = prev.consentAutopilot ?? createInitialConsentAutopilotState();
+                    return {
+                      ...prev,
+                      consentAutopilot: { ...current, gpcEnabled: !current.gpcEnabled },
+                    };
+                  })
+                }
+                onToggleAdpc={() =>
+                  setState((prev) => {
+                    const current = prev.consentAutopilot ?? createInitialConsentAutopilotState();
+                    return {
+                      ...prev,
+                      consentAutopilot: { ...current, adpcEnabled: !current.adpcEnabled },
+                    };
+                  })
+                }
+                onToggleThirdPartyRefererOnly={() =>
+                  setState((prev) => {
+                    const current = prev.consentAutopilot ?? createInitialConsentAutopilotState();
+                    return {
+                      ...prev,
+                      consentAutopilot: {
+                        ...current,
+                        thirdPartyRefererStripOnly: !current.thirdPartyRefererStripOnly,
+                      },
+                    };
+                  })
+                }
+                onToggleLiveTick={() => setAutopilotLiveTick((v) => !v)}
+                onRunAutopilotCycle={() => void handleRunAutopilotCycle()}
+                onSimulateTabClosePurge={(origin) => void handleSimulateTabClosePurge(origin)}
+                onToggleWhitelistOrigin={(origin) => void handleToggleWhitelist(origin)}
+              />
+            )}
+
             {activeTab === 'fixes' && (
               <FixBenchmarkCenterView
                 state={state}
@@ -1317,6 +1506,7 @@ export default function App() {
           handleOpenDryRun(f);
         }}
         onToggleWhitelistOrigin={(origin) => void handleToggleWhitelist(origin)}
+        onToggleAutopilot={handleToggleAutopilot}
         onToggleDeepCoverage={() =>
           setState((prev) => ({ ...prev, deepCoverageEnabled: !prev.deepCoverageEnabled }))
         }

@@ -1,9 +1,11 @@
 import React from 'react';
 import { Monitor, Shield, X, Zap } from 'lucide-react';
+import { detectBrowserRuntimeMode } from '../core/browserCompat';
+import { deriveActiveMeasuresForRecord } from '../core/consentAutopilot';
 import type { DesktopStatusPayload } from '../core/desktopBridge';
 import { getT } from '../core/i18n';
 import { checkSafeDomainProtection } from '../core/safeDomains';
-import type { AppState, AuditFinding } from '../core/schemas';
+import type { ActiveDomainMeasure, AppState, AuditFinding, StallDiagnosticReason } from '../core/schemas';
 
 interface SidePanelCockpitProps {
   open: boolean;
@@ -12,6 +14,7 @@ interface SidePanelCockpitProps {
   desktopStatus: DesktopStatusPayload;
   onDryRunFinding: (finding: AuditFinding) => void;
   onToggleWhitelistOrigin: (origin: string) => void;
+  onToggleAutopilot: () => void;
   onToggleDeepCoverage: () => void;
   onQuickCleanOrigin: (origin: string) => void;
   onTriggerPanic: () => void;
@@ -24,6 +27,7 @@ export const SidePanelCockpit: React.FC<SidePanelCockpitProps> = ({
   desktopStatus,
   onDryRunFinding,
   onToggleWhitelistOrigin,
+  onToggleAutopilot,
   onToggleDeepCoverage,
   onQuickCleanOrigin,
   onTriggerPanic,
@@ -45,6 +49,72 @@ export const SidePanelCockpit: React.FC<SidePanelCockpitProps> = ({
     tab
   );
   const isWhitelisted = state.ledgerState.whitelists.includes(tab.origin);
+  const autopilot = state.consentAutopilot;
+  const autopilotEnabled = autopilot?.autopilotEnabled ?? true;
+  const matchingRecord =
+    autopilot?.records.find((r) => r.origin === tab.origin) ?? autopilot?.records[0] ?? null;
+
+  const runtimeMode = matchingRecord?.runtimeMode ?? detectBrowserRuntimeMode();
+  const isEphemeralArmed = Boolean(
+    matchingRecord && autopilot?.ephemeralOrigins?.[matchingRecord.origin]
+  );
+  const activeMeasures: ActiveDomainMeasure[] = matchingRecord
+    ? matchingRecord.activeMeasures ??
+      deriveActiveMeasuresForRecord({
+        pageState: matchingRecord.pageState,
+        action: matchingRecord.action,
+        scrollRepaired: matchingRecord.scrollRepaired,
+        overlayUnblocked: matchingRecord.overlayUnblocked,
+        stallRecovered: matchingRecord.dynamicSectionRecovered,
+        thirdPartyRefererStripOnly: autopilot?.thirdPartyRefererStripOnly ?? true,
+        ephemeralArmed: isEphemeralArmed,
+      })
+    : safeCheck.protected
+      ? ['NO_OP']
+      : ['REFERER_HYGIENE'];
+  const stallDiagnosis: StallDiagnosticReason = matchingRecord?.stallDiagnosis ?? 'none';
+  const resolvedLocksCount = matchingRecord?.resolvedLocksCount ?? 0;
+  const contentLoopActive = matchingRecord?.contentLoopActive ?? autopilotEnabled;
+  const safeFallbackActive = Boolean(
+    matchingRecord?.safeFallbackActive || matchingRecord?.reloadLimitReached
+  );
+  const lastTickTime = matchingRecord?.lastTickAt
+    ? new Date(matchingRecord.lastTickAt).toLocaleTimeString()
+    : autopilot?.lastCycleAt
+      ? new Date(autopilot.lastCycleAt).toLocaleTimeString()
+      : isDe
+        ? 'Bereit'
+        : 'Ready';
+
+  const formatStallLabel = (reason: StallDiagnosticReason) => {
+    switch (reason) {
+      case 'blocker_collision':
+        return isDe ? 'Blocker-Kollision' : 'Blocker Collision';
+      case 'missing_element_timeout':
+        return isDe ? 'Element-Timeout' : 'Element Timeout';
+      case 'anti_breakage_fallback':
+        return 'Safe-Fallback (1×/10m)';
+      default:
+        return isDe ? 'Nominal (0 Stalls)' : 'Nominal (0 Stalls)';
+    }
+  };
+
+  const sidePanelStatusLabel = safeCheck.protected
+    ? 'SAFE-DOMAIN'
+    : !autopilotEnabled
+      ? isDe
+        ? 'PAUSIERT'
+        : 'PAUSED'
+      : safeFallbackActive
+        ? 'SAFE-FALLBACK (1×/10m)'
+        : matchingRecord?.action === 'AUTO_REJECT'
+          ? 'AUTO-REJECTED'
+          : matchingRecord?.action === 'AUTO_HEAL_SCOPED_UNBLOCK'
+            ? 'AUTO-HEALED'
+            : matchingRecord?.action === 'AUTO_ARM_EPHEMERAL' ||
+                matchingRecord?.action === 'AUTO_PURGE_EXECUTED'
+              ? 'EPHEMERAL ARMED'
+              : 'PASSIVE GPC';
 
   return (
     <div
@@ -58,9 +128,17 @@ export const SidePanelCockpit: React.FC<SidePanelCockpitProps> = ({
         <div className="space-y-5">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
             <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                {isDe ? 'Chrome Side Panel Cockpit' : 'Chrome Side Panel Cockpit'}
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  AETHER Side Panel Cockpit
+                </h2>
+                <span
+                  data-testid="sidepanel-runtime-badge"
+                  className="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                >
+                  {runtimeMode}
+                </span>
+              </div>
               <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 {tab.origin}
               </div>
@@ -94,6 +172,104 @@ export const SidePanelCockpit: React.FC<SidePanelCockpitProps> = ({
             <div className="mt-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
               LoAF {tab.loafBlockingMs} ms · RAM {tab.memoryMb} MB · DOM {tab.domNodes}
             </div>
+          </div>
+
+          {/* Consent-Autopilot Live Status */}
+          <div className="p-3.5 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                {isDe ? 'DSGVO-Autopilot (MAPE-K)' : 'GDPR Autopilot (MAPE-K)'}
+              </span>
+              <span className="px-2 py-0.5 text-[10px] font-mono font-bold rounded bg-cyan-950/60 text-cyan-300 border border-cyan-800">
+                {sidePanelStatusLabel}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
+              <div>
+                <span className="text-slate-500 block">CMP</span>
+                <strong>{matchingRecord?.cmpVendor ?? 'NONE'}</strong>
+              </div>
+              <div className="text-right">
+                <span className="text-slate-500 block">CFI-Score</span>
+                <strong>{matchingRecord ? `${matchingRecord.cfi.score} / 100` : '100 / 100'}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Content-Loop</span>
+                <strong
+                  data-testid="sidepanel-content-loop"
+                  className={
+                    contentLoopActive
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-slate-500'
+                  }
+                >
+                  {contentLoopActive ? (isDe ? 'Aktiv' : 'Active') : isDe ? 'Pausiert' : 'Paused'} ·{' '}
+                  {lastTickTime}
+                </strong>
+              </div>
+              <div className="text-right">
+                <span className="text-slate-500 block">
+                  {isDe ? 'Sperren gelöst' : 'Locks Resolved'}
+                </span>
+                <strong data-testid="sidepanel-resolved-locks">{resolvedLocksCount}</strong>
+              </div>
+            </div>
+            <div className="space-y-1 pt-1 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <span>{isDe ? 'Diagnose' : 'Diagnosis'}:</span>
+                <strong
+                  data-testid="sidepanel-stall-diagnosis"
+                  className={
+                    stallDiagnosis === 'none'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-amber-700 dark:text-amber-300'
+                  }
+                >
+                  {formatStallLabel(stallDiagnosis)}
+                </strong>
+              </div>
+              <div
+                data-testid="sidepanel-active-measures"
+                className="flex flex-wrap gap-1 pt-0.5"
+              >
+                {activeMeasures.map((measure) => (
+                  <span
+                    key={measure}
+                    className={`px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded border ${
+                      measure === 'NO_OP'
+                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                        : measure === 'CMP_HEAL' ||
+                            measure === 'OVERLAY_UNBLOCK' ||
+                            measure === 'SCROLL_UNLOCK' ||
+                            measure === 'STALL_RECOVERY'
+                          ? 'border-cyan-300 dark:border-cyan-800 bg-cyan-50 dark:bg-cyan-950/50 text-cyan-700 dark:text-cyan-300'
+                          : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {measure}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+              SHA-256:{' '}
+              {matchingRecord && matchingRecord.sha256Hash !== 'passive-no-mutation'
+                ? `${matchingRecord.sha256Hash.slice(0, 14)}…`
+                : 'Sec-GPC: 1 active'}
+            </div>
+            <button
+              type="button"
+              onClick={onToggleAutopilot}
+              className={`w-full py-1.5 px-2.5 text-[11px] font-semibold rounded border transition-colors ${
+                autopilotEnabled
+                  ? 'bg-emerald-700 text-white border-emerald-700'
+                  : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              {isDe
+                ? `Autopilot: ${autopilotEnabled ? 'AN' : 'AUS'}`
+                : `Autopilot: ${autopilotEnabled ? 'ON' : 'OFF'}`}
+            </button>
           </div>
 
           {/* Domain Whitelist Toggle */}

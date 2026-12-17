@@ -12,6 +12,7 @@ import {
   RotateCcw,
   XCircle,
 } from 'lucide-react';
+import type { ExtensionTargetBrowser } from '../core/browserCompat';
 import type { DesktopSettingsPatch, DesktopStatusPayload } from '../core/desktopBridge';
 import {
   buildDesktopExeBuilderZip,
@@ -57,14 +58,23 @@ export const SelfTestSettingsView: React.FC<SelfTestSettingsViewProps> = ({
 
   const [running, setRunning] = useState(false);
   const [testResults, setTestResults] = useState<SelfTestAssertion[] | null>(null);
+  const [targetBrowser, setTargetBrowser] = useState<ExtensionTargetBrowser>('chromium');
   const mv3Files = useMemo(
     () =>
       generateMv3ExtensionFiles({
         whitelists: state.ledgerState.whitelists,
         dynamicRules: state.ledgerState.dynamicRules,
         locale: state.locale,
+        adpcEnabled: state.consentAutopilot?.adpcEnabled ?? false,
+        targetBrowser,
       }),
-    [state.ledgerState.whitelists, state.ledgerState.dynamicRules, state.locale]
+    [
+      state.ledgerState.whitelists,
+      state.ledgerState.dynamicRules,
+      state.locale,
+      state.consentAutopilot?.adpcEnabled,
+      targetBrowser,
+    ]
   );
   const [previewPath, setPreviewPath] = useState(mv3Files[0].path);
 
@@ -78,10 +88,13 @@ export const SelfTestSettingsView: React.FC<SelfTestSettingsViewProps> = ({
     }
   };
 
-  const handleDownloadMv3Zip = () => {
+  const handleDownloadExtensionZip = (browserTarget: ExtensionTargetBrowser) => {
     const entries = buildMv3ExtensionPackageEntries({
       whitelists: state.ledgerState.whitelists,
       dynamicRules: state.ledgerState.dynamicRules,
+      locale: state.locale,
+      adpcEnabled: state.consentAutopilot?.adpcEnabled ?? false,
+      targetBrowser: browserTarget,
     });
     const zipBytes = buildUncompressedZip(entries);
     const copy = new Uint8Array(zipBytes.length);
@@ -90,7 +103,10 @@ export const SelfTestSettingsView: React.FC<SelfTestSettingsViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'aether-mv3-extension.zip';
+    a.download =
+      browserTarget === 'firefox'
+        ? 'aether-firefox-extension.zip'
+        : 'aether-mv3-extension.zip';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -275,8 +291,8 @@ export const SelfTestSettingsView: React.FC<SelfTestSettingsViewProps> = ({
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isDe
-                ? 'Führt 5 End-to-End-Protokollprüfungen gegen Krypto-Ledger, Canary, Oracle, SWDM v4 und Welch t-Test aus.'
-                : 'Executes 5 end-to-end protocol assertions against crypto ledger, canary, oracle, SWDM v4, and Welch t-test.'}
+                ? 'Führt 10 End-to-End-Protokollprüfungen gegen Krypto-Ledger, Canary, Oracle, SWDM v4, Welch t-Test, DSGVO-Consent-Autopilot, Cross-Browser-Compat (Firefox/Chromium) & Overlay-/Scroll-Unblock (Safe-Fallback 1×/10m) aus.'
+                : 'Executes 10 end-to-end protocol assertions against crypto ledger, canary, oracle, SWDM v4, Welch t-test, GDPR Consent Autopilot, Cross-Browser Compat (Firefox/Chromium) & Overlay/Scroll Unblock (Safe-Fallback 1×/10m).'}
             </p>
           </div>
           <button
@@ -560,27 +576,81 @@ export const SelfTestSettingsView: React.FC<SelfTestSettingsViewProps> = ({
         </div>
       </section>
 
-      {/* Manifest V3 Chromium Extension Package Generator */}
+      {/* Cross-Browser Extension Package Generator (Chromium MV3 & Firefox WebExtension) */}
       <section className="p-5 bg-white dark:bg-[#0D121C] border border-slate-200 dark:border-slate-800 rounded-lg space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {isDe ? 'Manifest-V3-Erweiterungspaket (Chrome / Edge / Brave)' : 'Manifest V3 Extension Bundle (Chrome / Edge / Brave)'}
+              {isDe
+                ? 'Cross-Browser Erweiterungspaket (Chrome / Edge / Brave & Firefox)'
+                : 'Cross-Browser Extension Bundle (Chrome / Edge / Brave & Firefox)'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isDe
-                ? 'Direkt entpackbare, CSP-konforme MV3-Erweiterung mit aktiven DNR-Regeln, Safe-Domain-Ausschlüssen, _locales, Service Worker & Side Panel.'
-                : 'Ready-to-load, strict MV3-CSP extension bundle with active DNR rules, Safe-Domain exclusions, _locales, service worker & side panel.'}
+                ? 'CSP-konformes Paket mit shared/browser-compat.js (browser ?? chrome), manifest.firefox.json (sidebar_action + webRequestBlocking), DNR, _locales & Ephemeral Tab-Close Purge.'
+                : 'Strict-CSP bundle with shared/browser-compat.js (browser ?? chrome), manifest.firefox.json (sidebar_action + webRequestBlocking), DNR, _locales & Ephemeral Tab-Close Purge.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleDownloadMv3Zip}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{t.actions.downloadMv3}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex gap-1 p-1 bg-slate-100 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-md text-xs">
+              <button
+                type="button"
+                onClick={() => setTargetBrowser('chromium')}
+                aria-pressed={targetBrowser === 'chromium'}
+                className={`px-2.5 py-1 font-semibold rounded transition-colors ${
+                  targetBrowser === 'chromium'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Chromium MV3
+              </button>
+              <button
+                type="button"
+                onClick={() => setTargetBrowser('firefox')}
+                aria-pressed={targetBrowser === 'firefox'}
+                className={`px-2.5 py-1 font-semibold rounded transition-colors ${
+                  targetBrowser === 'firefox'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Firefox WebExtension
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleDownloadExtensionZip('chromium')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{t.actions.downloadMv3}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDownloadExtensionZip('firefox')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md bg-cyan-700 hover:bg-cyan-800 text-white whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isDe ? 'Firefox-Extension (.zip)' : 'Firefox Extension (.zip)'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="p-3 rounded-md bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300">
+          {isDe ? (
+            <>
+              <strong>Schnelltest in Firefox:</strong> <code className="font-mono">aether-firefox-extension.zip</code> entpacken →{' '}
+              <code className="font-mono">about:debugging#/runtime/this-firefox</code> öffnen →{' '}
+              <em>„Temporäres Add-on laden…“</em> → <code className="font-mono">manifest.json</code> wählen · Side Panel via <code className="font-mono">Alt+Shift+S</code>.
+            </>
+          ) : (
+            <>
+              <strong>Quick Test in Firefox:</strong> Unzip <code className="font-mono">aether-firefox-extension.zip</code> → open{' '}
+              <code className="font-mono">about:debugging#/runtime/this-firefox</code> →{' '}
+              <em>“Load Temporary Add-on…”</em> → select <code className="font-mono">manifest.json</code> · Side Panel via <code className="font-mono">Alt+Shift+S</code>.
+            </>
+          )}
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
