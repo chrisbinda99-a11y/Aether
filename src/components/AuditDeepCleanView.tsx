@@ -3,6 +3,7 @@ import { CheckSquare, HelpCircle, RotateCcw, Search, Sparkles } from 'lucide-rea
 import { explainFindingPlain } from '../core/explainer';
 import { getT } from '../core/i18n';
 import { checkSafeDomainProtection } from '../core/safeDomains';
+import { calculateSwdmV4 } from '../core/swdm';
 import type {
   AppState,
   AuditFinding,
@@ -109,7 +110,12 @@ export const AuditDeepCleanView: React.FC<AuditDeepCleanViewProps> = ({
     setExplanationBox({
       findingId: finding.id,
       text: res.text,
-      source: res.source === 'chrome_builtin_ai' ? 'Chrome Built-in AI' : 'Local Rule Engine',
+      source:
+        res.source === 'chrome_builtin_ai'
+          ? 'Chrome Built-in AI'
+          : isDe
+            ? 'Lokale Regel-Engine'
+            : 'Local Rule Engine',
     });
   };
 
@@ -419,7 +425,12 @@ export const AuditDeepCleanView: React.FC<AuditDeepCleanViewProps> = ({
                           </div>
                         </td>
                         <td className="py-3 px-3 align-top text-right font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          {f.metrics.swdmCo2Grams.toFixed(3)} g
+                          {calculateSwdmV4(f.metrics.transferBytes, {
+                            greenHosting: state.greenHosting,
+                            returnVisitorRatio: state.returnVisitorRatio,
+                            dataCacheRatio: state.dataCacheRatio,
+                          }).co2Grams.toFixed(3)}{' '}
+                          g
                         </td>
                         <td className="py-3 px-4 align-top text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
@@ -485,11 +496,11 @@ export const AuditDeepCleanView: React.FC<AuditDeepCleanViewProps> = ({
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 <th className="py-2.5 px-4">Origin</th>
-                <th className="py-2.5 px-3">Storage Type</th>
-                <th className="py-2.5 px-3 text-right">Items</th>
-                <th className="py-2.5 px-3 text-right">Size</th>
-                <th className="py-2.5 px-3 text-right">Stale Days</th>
-                <th className="py-2.5 px-4 text-right">Action</th>
+                <th className="py-2.5 px-3">{isDe ? 'Speicher-Typ' : 'Storage Type'}</th>
+                <th className="py-2.5 px-3 text-right">{isDe ? 'Einträge' : 'Items'}</th>
+                <th className="py-2.5 px-3 text-right">{isDe ? 'Größe' : 'Size'}</th>
+                <th className="py-2.5 px-3 text-right">{isDe ? 'Inaktiv (Tage)' : 'Stale Days'}</th>
+                <th className="py-2.5 px-4 text-right">{isDe ? 'Aktion' : 'Action'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -505,7 +516,7 @@ export const AuditDeepCleanView: React.FC<AuditDeepCleanViewProps> = ({
                   <td className="py-3 px-4 text-right">
                     {b.authCritical ? (
                       <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                        ● Auth-Protected
+                        ● {isDe ? 'Auth-geschützt' : 'Auth-Protected'}
                       </span>
                     ) : (
                       <button

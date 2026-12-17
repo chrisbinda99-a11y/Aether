@@ -3,6 +3,11 @@ import { Pause, Play, RotateCcw } from 'lucide-react';
 import { buildWebGraphForOrigin } from '../core/auditEngine';
 import { getT } from '../core/i18n';
 import type { AppState, AuditFinding, EvidenceClassification, WebGraphNode } from '../core/schemas';
+import {
+  clientToSvgPoint,
+  mountWebGraphCanvas,
+  unmountWebGraphCanvas,
+} from '../core/webGraphLifecycle';
 
 interface RadarGraphViewProps {
   state: AppState;
@@ -43,12 +48,57 @@ export const RadarGraphView: React.FC<RadarGraphViewProps> = ({
   const [nodeOffsets, setNodeOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
   const dragStateRef = useRef<{
     nodeId: string;
-    startClientX: number;
-    startClientY: number;
+    startSvgX: number;
+    startSvgY: number;
     origDx: number;
     origDy: number;
   } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const svgRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
+
+  useEffect(() => {
+    const refreshRect = () => {
+      if (svgRef.current) {
+        const r = svgRef.current.getBoundingClientRect();
+        svgRectRef.current = { left: r.left, top: r.top, width: r.width, height: r.height };
+      }
+    };
+    refreshRect();
+
+    const handle = mountWebGraphCanvas({
+      onPointerMove: (e: PointerEvent) => {
+        const drag = dragStateRef.current;
+        if (!drag || !svgRef.current) return;
+        const rect = svgRef.current.getBoundingClientRect();
+        svgRectRef.current = rect;
+        const pt = clientToSvgPoint({
+          clientX: e.clientX,
+          clientY: e.clientY,
+          rect,
+          viewBoxWidth: 760,
+          viewBoxHeight: 460,
+        });
+        const deltaX = pt.x - drag.startSvgX;
+        const deltaY = pt.y - drag.startSvgY;
+        setNodeOffsets((prev) => ({
+          ...prev,
+          [drag.nodeId]: {
+            dx: Math.max(-300, Math.min(300, drag.origDx + deltaX)),
+            dy: Math.max(-180, Math.min(180, drag.origDy + deltaY)),
+          },
+        }));
+      },
+      onPointerUp: () => {
+        dragStateRef.current = null;
+      },
+      onResize: refreshRect,
+    });
+
+    return () => {
+      dragStateRef.current = null;
+      unmountWebGraphCanvas(handle);
+    };
+  }, []);
 
   useEffect(() => {
     if (!packetsRunning) return;
@@ -149,37 +199,25 @@ export const RadarGraphView: React.FC<RadarGraphViewProps> = ({
   const handlePointerDownNode = (e: React.PointerEvent<SVGGElement>, nodeId: string) => {
     e.stopPropagation();
     setSelectedNodeId(nodeId);
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    svgRectRef.current = rect;
+    const pt = clientToSvgPoint({
+      clientX: e.clientX,
+      clientY: e.clientY,
+      rect,
+      viewBoxWidth: 760,
+      viewBoxHeight: 460,
+    });
     const current = nodeOffsets[nodeId] ?? { dx: 0, dy: 0 };
     dragStateRef.current = {
       nodeId,
-      startClientX: e.clientX,
-      startClientY: e.clientY,
+      startSvgX: pt.x,
+      startSvgY: pt.y,
       origDx: current.dx,
       origDy: current.dy,
     };
-  };
-
-  const handlePointerMoveSvg = (e: React.PointerEvent<SVGSVGElement>) => {
-    const drag = dragStateRef.current;
-    const svg = svgRef.current;
-    if (!drag || !svg) return;
-    const rect = svg.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const scaleX = 760 / rect.width;
-    const scaleY = 460 / rect.height;
-    const deltaX = (e.clientX - drag.startClientX) * scaleX;
-    const deltaY = (e.clientY - drag.startClientY) * scaleY;
-    setNodeOffsets((prev) => ({
-      ...prev,
-      [drag.nodeId]: {
-        dx: Math.max(-300, Math.min(300, drag.origDx + deltaX)),
-        dy: Math.max(-180, Math.min(180, drag.origDy + deltaY)),
-      },
-    }));
-  };
-
-  const handlePointerUpSvg = () => {
-    dragStateRef.current = null;
   };
 
   return (
@@ -241,7 +279,7 @@ export const RadarGraphView: React.FC<RadarGraphViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
-              {isDe ? 'Cluster' : 'Cluster'}
+              Cluster
             </button>
           </div>
 
@@ -261,7 +299,7 @@ export const RadarGraphView: React.FC<RadarGraphViewProps> = ({
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               <RotateCcw className="w-3 h-3" />
-              <span>{isDe ? 'Layout' : 'Reset'}</span>
+              <span>{isDe ? 'Zurücksetzen' : 'Reset'}</span>
             </button>
           )}
 
@@ -291,8 +329,8 @@ export const RadarGraphView: React.FC<RadarGraphViewProps> = ({
         <div className="xl:col-span-2 bg-white dark:bg-[#0D121C] border border-slate-200 dark:border-slate-800 rounded-lg p-4 flex flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 mb-2">
             <span className="font-mono">
-              Origin: {selectedOrigin} · {positionedNodes.length} Nodes ·{' '}
-              {isDe ? 'Knoten ziehbar' : 'Drag nodes'}
+              {isDe ? 'Origin' : 'Origin'}: {selectedOrigin} · {positionedNodes.length}{' '}
+              {isDe ? 'Knoten' : 'Nodes'} · {isDe ? 'Knoten ziehbar' : 'Drag nodes'}
             </span>
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-emerald-700 dark:text-emerald-400">● {t.classifications.essential}</span>
@@ -306,12 +344,9 @@ export const RadarGraphView: React.FC<RadarGraphViewProps> = ({
             <svg
               ref={svgRef}
               viewBox="0 0 760 460"
-              onPointerMove={handlePointerMoveSvg}
-              onPointerUp={handlePointerUpSvg}
-              onPointerLeave={handlePointerUpSvg}
               className="w-full h-full cursor-crosshair select-none touch-none"
               role="img"
-              aria-label={`Dependency graph for ${selectedOrigin}`}
+              aria-label={isDe ? `Abhängigkeitsgraph für ${selectedOrigin}` : `Dependency graph for ${selectedOrigin}`}
             >
               {layoutMode === 'rings' ? (
                 <>
@@ -475,13 +510,17 @@ export const RadarGraphView: React.FC<RadarGraphViewProps> = ({
 
               <dl className="grid grid-cols-2 gap-3 text-xs">
                 <div className="p-2.5 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-md">
-                  <dt className="text-slate-500 dark:text-slate-400">LoAF Blocking</dt>
+                  <dt className="text-slate-500 dark:text-slate-400">
+                    {isDe ? 'LoAF-Blockierung' : 'LoAF Blocking'}
+                  </dt>
                   <dd className="mt-1 font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                     {selectedNode.loafMs} ms
                   </dd>
                 </div>
                 <div className="p-2.5 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-md">
-                  <dt className="text-slate-500 dark:text-slate-400">Transfer</dt>
+                  <dt className="text-slate-500 dark:text-slate-400">
+                    {isDe ? 'Datentransfer' : 'Transfer'}
+                  </dt>
                   <dd className="mt-1 font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                     {selectedNode.transferKb} KB
                   </dd>
@@ -507,7 +546,7 @@ export const RadarGraphView: React.FC<RadarGraphViewProps> = ({
                     </p>
                   </div>
                   <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    Status: {linkedFinding.status} · Confidence: {linkedFinding.confidence}%
+                    Status: {linkedFinding.status} · {isDe ? 'Konfidenz' : 'Confidence'}: {linkedFinding.confidence}%
                   </div>
                 </div>
               ) : (

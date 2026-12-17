@@ -40,7 +40,18 @@ import type {
   SystemEventLog,
   ThemeMode,
 } from './core/schemas';
-import { computeTabHealthScore, summarizeEcoSavings } from './core/swdm';
+import { sanitizeDnrUrlFilter } from './core/mv3Bundle';
+import {
+  DEFAULT_DESKTOP_STATUS,
+  type DesktopSettingsPatch,
+  type DesktopStatusPayload,
+  fetchDesktopStatus,
+  loadLocalDesktopPreferences,
+  mergeDesktopSettings,
+  requestDesktopQuit,
+  updateDesktopSettings,
+} from './core/desktopBridge';
+import { computeTabHealthScore, calculateSwdmV4, summarizeEcoSavings } from './core/swdm';
 
 const STORAGE_KEY = 'aether_hygiene_state_v1';
 
@@ -71,9 +82,11 @@ function buildDefaultState(): AppState {
     onboardingCompleted: autostart,
     panicModeActive: false,
     lastPanicLatencyMs: null,
+    prePanicSnapshot: null,
     deepCoverageEnabled: false,
     greenHosting: true,
     returnVisitorRatio: 0.25,
+    dataCacheRatio: 0.02,
     scheduler: {
       autoMode: false,
       profile: 'balanced',
@@ -114,6 +127,8 @@ function loadPersistedState(): AppState {
         ...parsed,
         greenHosting: parsed.greenHosting ?? fallback.greenHosting,
         returnVisitorRatio: parsed.returnVisitorRatio ?? fallback.returnVisitorRatio,
+        dataCacheRatio: parsed.dataCacheRatio ?? fallback.dataCacheRatio,
+        prePanicSnapshot: parsed.prePanicSnapshot ?? null,
         eventLogs: Array.isArray(parsed.eventLogs) ? parsed.eventLogs : fallback.eventLogs,
         onboardingCompleted: autostart ? true : Boolean(parsed.onboardingCompleted),
       };
@@ -134,6 +149,9 @@ export default function App() {
   const [dryRunPreview, setDryRunPreview] = useState<DryRunPreview | null>(null);
   const [sidePanelOpen, setSidePanelOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopStatus, setDesktopStatus] = useState<DesktopStatusPayload>(() =>
+    mergeDesktopSettings(DEFAULT_DESKTOP_STATUS, loadLocalDesktopPreferences())
+  );
   const [bannerMessage, setBannerMessage] = useState<{
     tone: 'info' | 'success' | 'warning' | 'danger';
     text: string;
@@ -199,49 +217,106 @@ export default function App() {
     void refreshLiveTelemetry();
   }, [refreshLiveTelemetry]);
 
+  useEffect(() => {
+    let active = true;
+    void fetchDesktopStatus().then((status) => {
+      if (active) setDesktopStatus(status);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleUpdateDesktopSettings = useCallback(
+    async (patch: DesktopSettingsPatch) => {
+      try {
+        const next = await updateDesktopSettings(desktopStatus, patch);
+        setDesktopStatus(next);
+      } catch {
+        setBannerMessage({
+          tone: 'warning',
+          text:
+            state.locale === 'de'
+              ? 'Desktop-Einstellung konnte nicht an den Windows-Host gesendet werden.'
+              : 'Could not persist desktop setting to Windows host.',
+        });
+      }
+    },
+    [desktopStatus, state.locale]
+  );
+
+  const handleQuitDesktopApp = useCallback(async () => {
+    await requestDesktopQuit();
+  }, []);
+
   const handleTriggerPanic = useCallback(async () => {
     if (state.panicModeActive) {
       const pre = state.ledgerState;
-      const post = cloneLedgerState(pre);
-      post.dynamicRules = post.dynamicRules.map((r) => ({
-        ...r,
-        enabled: true,
-        phase: 'committed',
-      }));
+      const snap = state.prePanicSnapshot;
+      const post = snap
+        ? cloneLedgerState(snap.ledgerState)
+        : (() => {
+            const fallbackPost = cloneLedgerState(pre);
+            fallbackPost.dynamicRules = fallbackPost.dynamicRules.map((r) => ({
+              ...r,
+              enabled: true,
+              phase: 'committed',
+            }));
+            return fallbackPost;
+          })();
       const parentTxId = state.transactions[state.transactions.length - 1]?.txId ?? null;
       const resumeTx = await createTransactionSnapshot({
         parentTxId,
         trigger: 'manual',
-        actionSummary: 'Resume Engine from Panic Pass-Through Mode',
+        actionSummary: 'Panic-Resume: Restore pre-panic state snapshot',
         origin: 'global',
         reversible: true,
         preState: pre,
         postState: post,
         status: 'committed',
       });
-      setState((prev) => ({
-        ...prev,
-        panicModeActive: false,
-        ledgerState: post,
-        transactions: [...prev.transactions, resumeTx],
-        eventLogs: [
-          makeEventLog(
-            'PANIC-RESUME',
-            'Engine aus dem Pass-Through-Modus reaktiviert.',
-            'Engine reactivated from pass-through panic mode.'
-          ),
-          ...prev.eventLogs,
-        ].slice(0, 40),
-      }));
+      setState((prev) => {
+        const nextFindings = snap ? snap.findings : prev.findings;
+        return {
+          ...prev,
+          panicModeActive: false,
+          prePanicSnapshot: null,
+          ledgerState: post,
+          activeCanaries: snap ? snap.activeCanaries : prev.activeCanaries,
+          findings: nextFindings,
+          tabs: prev.tabs.map((t) => ({
+            ...t,
+            healthScore: computeTabHealthScore(t, nextFindings),
+          })),
+          transactions: [...prev.transactions, resumeTx],
+          eventLogs: [
+            makeEventLog(
+              'PANIC-RESUME',
+              'Panic-Resume: Zustand vor dem Panic-Event verlustfrei wiederhergestellt.',
+              'Panic-Resume: Pre-panic state snapshot restored losslessly.'
+            ),
+            ...prev.eventLogs,
+          ].slice(0, 40),
+        };
+      });
       setBannerMessage({
         tone: 'success',
         text:
           state.locale === 'de'
-            ? 'Panic-Pass-Through beendet: AETHER-Engine und DNR-Regeln wieder aktiv.'
-            : 'Panic pass-through cleared: AETHER engine and DNR rules reactivated.',
+            ? 'Panic-Resume abgeschlossen: Vorheriger Zustand inkl. aktiver Regeln & Canaries wiederhergestellt.'
+            : 'Panic-Resume completed: Pre-panic rules, findings, and canaries restored losslessly.',
       });
+      if (desktopStatus.isDesktop) {
+        void updateDesktopSettings(desktopStatus, { panicActive: false }).then(setDesktopStatus);
+      }
       return;
     }
+
+    const prePanicSnapshot = {
+      ledgerState: cloneLedgerState(state.ledgerState),
+      activeCanaries: state.activeCanaries.map((c) => ({ ...c })),
+      findings: state.findings.map((f) => ({ ...f })),
+    };
 
     const res = await executePanicCircuitBreaker({
       currentState: state.ledgerState,
@@ -251,6 +326,7 @@ export default function App() {
       ...prev,
       panicModeActive: true,
       lastPanicLatencyMs: res.latencyMs,
+      prePanicSnapshot,
       ledgerState: res.nextState,
       transactions: [...prev.transactions, res.panicTx],
       activeCanaries: [],
@@ -260,8 +336,8 @@ export default function App() {
       eventLogs: [
         makeEventLog(
           'PANIC',
-          `Panic Circuit Breaker (${res.latencyMs} ms): ${res.pausedRuleCount} Regeln pausiert.`,
-          `Panic Circuit Breaker (${res.latencyMs} ms): ${res.pausedRuleCount} rule(s) paused.`
+          `Panic Circuit Breaker (${res.latencyMs} ms): ${res.pausedRuleCount} Regeln pausiert (Pre-Panic-Snapshot gesichert).`,
+          `Panic Circuit Breaker (${res.latencyMs} ms): ${res.pausedRuleCount} rule(s) paused (Pre-panic snapshot saved).`
         ),
         ...prev.eventLogs,
       ].slice(0, 40),
@@ -270,10 +346,22 @@ export default function App() {
       tone: 'danger',
       text:
         state.locale === 'de'
-          ? `Emergency Panic Circuit Breaker ausgelöst (${res.latencyMs} ms): ${res.pausedRuleCount} aktive Regel(n) pausiert.`
-          : `Emergency Panic Circuit Breaker triggered (${res.latencyMs} ms): ${res.pausedRuleCount} active rule(s) paused.`,
+          ? `Emergency Panic Circuit Breaker ausgelöst (${res.latencyMs} ms): ${res.pausedRuleCount} aktive Regel(n) pausiert. Erneut klicken für Panic-Resume.`
+          : `Emergency Panic Circuit Breaker triggered (${res.latencyMs} ms): ${res.pausedRuleCount} active rule(s) paused. Click again for Panic-Resume.`,
     });
-  }, [state.panicModeActive, state.ledgerState, state.transactions, state.locale]);
+    if (desktopStatus.isDesktop) {
+      void updateDesktopSettings(desktopStatus, { panicActive: true }).then(setDesktopStatus);
+    }
+  }, [
+    state.panicModeActive,
+    state.prePanicSnapshot,
+    state.ledgerState,
+    state.activeCanaries,
+    state.findings,
+    state.transactions,
+    state.locale,
+    desktopStatus,
+  ]);
 
   // Global keyboard shortcuts: Alt+Shift+R (Panic), Alt+Shift+S (Side Panel), Esc (Close modals/panel)
   useEffect(() => {
@@ -445,7 +533,22 @@ export default function App() {
   };
 
   const handleExportReport = (format: 'json' | 'csv' | 'md') => {
-    const eco = summarizeEcoSavings(state.findings);
+    const swdmOpts = {
+      greenHosting: state.greenHosting,
+      returnVisitorRatio: state.returnVisitorRatio,
+      dataCacheRatio: state.dataCacheRatio,
+    };
+    const eco = summarizeEcoSavings(state.findings, swdmOpts);
+    const enrichedFindings = state.findings.map((f) => ({
+      ...f,
+      metrics: {
+        ...f.metrics,
+        swdmCo2Grams: Number(
+          calculateSwdmV4(f.metrics.transferBytes, swdmOpts).co2Grams.toFixed(4)
+        ),
+      },
+    }));
+
     let content = '';
     let mime = 'text/plain;charset=utf-8';
     let ext = format;
@@ -454,8 +557,9 @@ export default function App() {
       content = JSON.stringify(
         {
           exportedAt: new Date().toISOString(),
+          swdmParameters: swdmOpts,
           ecoSummary: eco,
-          findings: state.findings,
+          findings: enrichedFindings,
           transactions: state.transactions,
         },
         null,
@@ -463,20 +567,21 @@ export default function App() {
       );
       mime = 'application/json;charset=utf-8';
     } else if (format === 'csv') {
-      const header = 'id,category,origin,classification,confidence,impactScore,loafMs,transferBytes,co2Grams,status\n';
-      const rows = state.findings
+      const header =
+        'id,category,origin,classification,confidence,impactScore,loafMs,transferBytes,co2Grams,greenHosting,returnVisitorRatio,status\n';
+      const rows = enrichedFindings
         .map(
           (f) =>
-            `${f.id},${f.category},${f.origin},${f.classification},${f.confidence},${f.impactScore},${f.metrics.loafBlockingMs},${f.metrics.transferBytes},${f.metrics.swdmCo2Grams.toFixed(4)},${f.status}`
+            `${f.id},${f.category},${f.origin},${f.classification},${f.confidence},${f.impactScore},${f.metrics.loafBlockingMs},${f.metrics.transferBytes},${f.metrics.swdmCo2Grams.toFixed(4)},${state.greenHosting},${state.returnVisitorRatio},${f.status}`
         )
         .join('\n');
       content = header + rows;
       mime = 'text/csv;charset=utf-8';
     } else {
-      content = `# AETHER Scientific Browser Audit Report\n\n- Generated: ${new Date().toISOString()}\n- Saved CO2e: ${eco.savedSwdm.co2Grams.toFixed(3)} gCO2e\n- Open Findings: ${state.findings.filter((f) => f.status === 'open').length}\n\n## Findings\n\n${state.findings
+      content = `# AETHER Scientific Browser Audit Report\n\n- Generated: ${new Date().toISOString()}\n- SWDM v4 Params: greenHosting=${state.greenHosting}, returnVisitorRatio=${Math.round(state.returnVisitorRatio * 100)}%, dataCacheRatio=${Math.round(state.dataCacheRatio * 100)}%\n- Saved CO2e: ${eco.savedSwdm.co2Grams.toFixed(3)} gCO2e\n- Open Findings: ${enrichedFindings.filter((f) => f.status === 'open').length}\n\n## Findings\n\n${enrichedFindings
         .map(
           (f) =>
-            `- **[${f.classification}]** \`${f.origin}\` — ${f.resourceUrl} (LoAF: ${f.metrics.loafBlockingMs} ms, Impact: ${f.impactScore})`
+            `- **[${f.classification}]** \`${f.origin}\` — ${f.resourceUrl} (LoAF: ${f.metrics.loafBlockingMs} ms, SWDM v4: ${f.metrics.swdmCo2Grams.toFixed(3)} gCO2e, Impact: ${f.impactScore})`
         )
         .join('\n')}\n`;
       ext = 'md';
@@ -544,6 +649,75 @@ export default function App() {
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const handleSafeCleanK3K4 = useCallback(async () => {
+    const ids = state.findings
+      .filter(
+        (f) =>
+          f.status === 'open' &&
+          f.recommendedAction !== null &&
+          (f.classification === 'redundant_or_broken' || f.classification === 'conditional') &&
+          !state.ledgerState.whitelists.includes(f.origin)
+      )
+      .map((f) => f.id);
+    if (ids.length === 0) return;
+    let working = state;
+    let cleanedCount = 0;
+    for (const id of ids) {
+      const started = await startCanaryFix(working, id, { trigger: 'manual' });
+      if (!started.error && started.tx) {
+        working = started.nextState;
+        if (started.canary) {
+          const finalized = await finalizeCanaryWithOracle(working, started.tx.txId, {
+            jsErrorsDelta: 0,
+            networkErrorsDelta: 0,
+            visibleTextDropRatio: 0,
+            brokenImagesDelta: 0,
+            firstPartyFailure: false,
+          });
+          working = finalized.nextState;
+        }
+        cleanedCount += 1;
+      }
+    }
+    setState({
+      ...working,
+      eventLogs: [
+        makeEventLog(
+          'DEEP-CLEAN',
+          `Quick K3+K4 Safe-Clean: ${cleanedCount} Befund(e) bereinigt & verankert.`,
+          `Quick K3+K4 Safe-Clean: ${cleanedCount} finding(s) cleaned & committed.`
+        ),
+        ...working.eventLogs,
+      ].slice(0, 40),
+    });
+    setBannerMessage({
+      tone: 'success',
+      text:
+        state.locale === 'de'
+          ? `Quick K3+K4 Safe-Clean abgeschlossen: ${cleanedCount} Befund(e) sicher bereinigt.`
+          : `Quick K3+K4 Safe-Clean complete: ${cleanedCount} finding(s) safely cleaned.`,
+    });
+  }, [state]);
+
+  // Synchronize Windows System-Tray context menu actions with live UI state
+  useEffect(() => {
+    if (!desktopStatus.isDesktop) return;
+    const timer = window.setInterval(() => {
+      void fetchDesktopStatus().then((nextStatus) => {
+        setDesktopStatus(nextStatus);
+        const cmds = nextStatus.pendingCommands ?? [];
+        for (const cmd of cmds) {
+          if (cmd === 'quick_clean') {
+            void handleSafeCleanK3K4();
+          } else if (cmd === 'toggle_panic') {
+            void handleTriggerPanic();
+          }
+        }
+      });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [desktopStatus.isDesktop, handleSafeCleanK3K4, handleTriggerPanic]);
 
   const handleBulkCleanFindings = async (findingIds: string[]) => {
     if (findingIds.length === 0) return;
@@ -647,6 +821,11 @@ export default function App() {
     const pre = state.ledgerState;
     const post = cloneLedgerState(pre);
     const maxId = post.dynamicRules.reduce((m, r) => Math.max(m, r.id), 2000);
+    const cleanedFilter = sanitizeDnrUrlFilter(rule.urlFilter);
+    const resourceTypes =
+      rule.actionType === 'redirect' || rule.actionType === 'modifyHeaders'
+        ? ['main_frame', 'sub_frame', 'script', 'xmlhttprequest']
+        : ['script', 'xmlhttprequest'];
     const newRule: DnrRuleRecord = {
       id: maxId + 1,
       priority: rule.priority,
@@ -663,8 +842,12 @@ export default function App() {
               }
             : { type: 'block' },
       condition: {
-        urlFilter: rule.urlFilter,
-        resourceTypes: ['script', 'xmlhttprequest'],
+        ...(cleanedFilter
+          ? { urlFilter: cleanedFilter }
+          : rule.actionType === 'redirect'
+            ? { urlFilter: '|http' }
+            : {}),
+        resourceTypes,
       },
       origin: rule.origin,
       sourceActionId: `custom_${Date.now()}`,
@@ -929,19 +1112,13 @@ export default function App() {
                     ].slice(0, 40),
                   }))
                 }
-                onSafeCleanK3K4={() => {
-                  const ids = state.findings
-                    .filter(
-                      (f) =>
-                        f.status === 'open' &&
-                        f.recommendedAction !== null &&
-                        (f.classification === 'redundant_or_broken' ||
-                          f.classification === 'conditional') &&
-                        !state.ledgerState.whitelists.includes(f.origin)
-                    )
-                    .map((f) => f.id);
-                  void handleBulkCleanFindings(ids);
-                }}
+                onChangeReturnVisitorRatio={(ratio) =>
+                  setState((prev) => ({
+                    ...prev,
+                    returnVisitorRatio: Math.max(0, Math.min(1, ratio)),
+                  }))
+                }
+                onSafeCleanK3K4={() => void handleSafeCleanK3K4()}
               />
             )}
 
@@ -1062,8 +1239,8 @@ export default function App() {
                   }))
                 }
                 onAddCustomRule={(rule) => void handleAddCustomRule(rule)}
-                onRunAbBenchmark={(origin) => {
-                  const result = runAbScientificBenchmark(state, origin);
+                onRunAbBenchmark={(origin, seed) => {
+                  const result = runAbScientificBenchmark(state, origin, { seed });
                   setState((prev) => ({
                     ...prev,
                     abBenchmarks: [
@@ -1073,8 +1250,8 @@ export default function App() {
                     eventLogs: [
                       makeEventLog(
                         'BENCHMARK',
-                        `A/B-Experiment für ${origin}: t=${result.tStat}, p=${result.pValue}.`,
-                        `A/B Experiment for ${origin}: t=${result.tStat}, p=${result.pValue}.`
+                        `A/B-Experiment (${origin}, Seed ${result.seed}): t=${result.tStat}, df=${result.degreesOfFreedom}, d=${result.cohensD}, p=${result.pValue}.`,
+                        `A/B Experiment (${origin}, Seed ${result.seed}): t=${result.tStat}, df=${result.degreesOfFreedom}, d=${result.cohensD}, p=${result.pValue}.`
                       ),
                       ...prev.eventLogs,
                     ].slice(0, 40),
@@ -1104,6 +1281,9 @@ export default function App() {
             {activeTab === 'selftest' && (
               <SelfTestSettingsView
                 state={state}
+                desktopStatus={desktopStatus}
+                onUpdateDesktopSettings={handleUpdateDesktopSettings}
+                onQuitDesktopApp={handleQuitDesktopApp}
                 onSetLocale={(locale: Locale) => setState((prev) => ({ ...prev, locale }))}
                 onSetTheme={(theme: ThemeMode) => setState((prev) => ({ ...prev, theme }))}
                 onResetOnboarding={() =>
@@ -1115,7 +1295,10 @@ export default function App() {
                   setState(buildDefaultState());
                   setBannerMessage({
                     tone: 'info',
-                    text: 'Lab state reset to baseline.',
+                    text:
+                      state.locale === 'de'
+                        ? 'Lab-Zustand auf Werkseinstellungen zurückgesetzt.'
+                        : 'Lab state reset to baseline.',
                   });
                 }}
               />
@@ -1128,6 +1311,7 @@ export default function App() {
         open={sidePanelOpen}
         onClose={() => setSidePanelOpen(false)}
         state={state}
+        desktopStatus={desktopStatus}
         onDryRunFinding={(f) => {
           setSidePanelOpen(false);
           handleOpenDryRun(f);

@@ -20,6 +20,7 @@ interface MissionControlViewProps {
   onCommitCanary: (txId: string) => void;
   onSimulateCanaryBreakage: (txId: string) => void;
   onToggleGreenHosting: () => void;
+  onChangeReturnVisitorRatio: (ratio: number) => void;
   onSafeCleanK3K4: () => void;
 }
 
@@ -31,6 +32,7 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
   onCommitCanary,
   onSimulateCanaryBreakage,
   onToggleGreenHosting,
+  onChangeReturnVisitorRatio,
   onSafeCleanK3K4,
 }) => {
   const isDe = state.locale === 'de';
@@ -38,6 +40,7 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
   const eco = summarizeEcoSavings(state.findings, {
     greenHosting: state.greenHosting,
     returnVisitorRatio: state.returnVisitorRatio,
+    dataCacheRatio: state.dataCacheRatio,
   });
   const activeSwdm = eco.savedSwdm.co2Grams > 0 ? eco.savedSwdm : eco.wastedSwdm;
   const totalSeg = Math.max(0.0001, activeSwdm.co2Grams);
@@ -213,21 +216,44 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
                 {isDe ? 'SWDM v4 4-Segment-CO2e-Aufschlüsselung' : 'SWDM v4 4-Segment Carbon Breakdown'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
-                494 gCO2e/kWh · Return-Cache-Ratio {Math.round(state.returnVisitorRatio * 100)}%
+                494 gCO2e/kWh · {isDe ? 'Wiederkehrer' : 'Return Visitors'}{' '}
+                {Math.round(state.returnVisitorRatio * 100)}% · Cache{' '}
+                {Math.round(state.dataCacheRatio * 100)}%
               </p>
             </div>
-            <label className="inline-flex items-center gap-2 text-xs cursor-pointer select-none px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#111827]">
-              <input
-                type="checkbox"
-                checked={state.greenHosting}
-                onChange={onToggleGreenHosting}
-                aria-label={isDe ? 'Green Hosting aktivieren' : 'Enable Green Hosting'}
-                className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-              />
-              <span className="font-medium text-slate-800 dark:text-slate-200">
-                {isDe ? 'Green Hosting (0 g DC Ops)' : 'Green Hosting (0 g DC Ops)'}
-              </span>
-            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#111827]">
+                <span className="text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                  {isDe ? 'Wiederkehrer:' : 'Return Ratio:'}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(state.returnVisitorRatio * 100)}
+                  onChange={(e) => onChangeReturnVisitorRatio(Number(e.target.value) / 100)}
+                  aria-label={isDe ? 'Wiederkehrer-Anteil in Prozent' : 'Return visitor ratio percentage'}
+                  className="w-24 accent-cyan-600 cursor-pointer"
+                />
+                <span className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200 w-9 text-right">
+                  {Math.round(state.returnVisitorRatio * 100)}%
+                </span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 text-xs cursor-pointer select-none px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#111827]">
+                <input
+                  type="checkbox"
+                  checked={state.greenHosting}
+                  onChange={onToggleGreenHosting}
+                  aria-label={isDe ? 'Green Hosting aktivieren' : 'Enable Green Hosting'}
+                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <span className="font-medium text-slate-800 dark:text-slate-200">
+                  {isDe ? 'Green Hosting (0 g DC Ops)' : 'Green Hosting (0 g DC Ops)'}
+                </span>
+              </label>
+            </div>
           </div>
 
           <div
@@ -327,7 +353,7 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
             })}
           </svg>
           <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 flex justify-between">
-            <span>Start: {baselineHealth}</span>
+            <span>{isDe ? 'Ausgangswert' : 'Start'}: {baselineHealth}</span>
             <span>{isDe ? 'Aktuell' : 'Current'}: {healthIndex}/100</span>
           </div>
         </section>
@@ -497,25 +523,33 @@ export const MissionControlView: React.FC<MissionControlViewProps> = ({
             </p>
             <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
               <div className="p-2.5 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-md">
-                <dt className="text-slate-500 dark:text-slate-400">DOM Nodes / Depth</dt>
+                <dt className="text-slate-500 dark:text-slate-400">
+                  {isDe ? 'DOM-Knoten / Tiefe' : 'DOM Nodes / Depth'}
+                </dt>
                 <dd className="mt-1 font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                   {liveTelemetry?.domNodes ?? '—'} / {liveTelemetry?.domDepth ?? '—'}
                 </dd>
               </div>
               <div className="p-2.5 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-md">
-                <dt className="text-slate-500 dark:text-slate-400">Resources / KB</dt>
+                <dt className="text-slate-500 dark:text-slate-400">
+                  {isDe ? 'Ressourcen / KB' : 'Resources / KB'}
+                </dt>
                 <dd className="mt-1 font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                   {liveTelemetry?.resourceCount ?? '—'} / {liveTelemetry ? Math.round(liveTelemetry.transferBytes / 1024) : '—'}
                 </dd>
               </div>
               <div className="p-2.5 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-md">
-                <dt className="text-slate-500 dark:text-slate-400">Storage Estimate</dt>
+                <dt className="text-slate-500 dark:text-slate-400">
+                  {isDe ? 'Speicherschätzung' : 'Storage Estimate'}
+                </dt>
                 <dd className="mt-1 font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                   {liveTelemetry ? `${liveTelemetry.storageUsageMb} MB` : '—'}
                 </dd>
               </div>
               <div className="p-2.5 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-md">
-                <dt className="text-slate-500 dark:text-slate-400">JS Errors (Live)</dt>
+                <dt className="text-slate-500 dark:text-slate-400">
+                  {isDe ? 'JS-Fehler (Live)' : 'JS Errors (Live)'}
+                </dt>
                 <dd className="mt-1 font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                   {liveTelemetry?.liveErrors ?? 0}
                 </dd>

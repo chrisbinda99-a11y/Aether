@@ -1,8 +1,15 @@
 node_modules/
+.venv_build/
 build/
 dist/
+dist_exe/
 coverage/
-.DS_Store
+.aistudio/
+public/assets/aistudio/
+packaging/msix/staging/
+*.spec
 *.log
 .env*
 !.env.example
+.DS_Store
+Thumbs.db

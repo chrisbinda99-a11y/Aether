@@ -1,10 +1,17 @@
 import { createInitialDataset, createInitialLedgerState } from './auditEngine';
-import { finalizeCanaryWithOracle, simulateDryRun, startCanaryFix } from './fixerEngine';
+import { finalizeCanaryWithOracle, runAbScientificBenchmark, simulateDryRun, startCanaryFix } from './fixerEngine';
 import {
   executePanicCircuitBreaker,
+  resealLedgerChain,
+  sha256Hex,
+  sha256PureHex,
   verifyLedgerIntegrity,
 } from './rollbackLedger';
 import type { AppState, SelfTestAssertion } from './schemas';
+import { BYTES_PER_GB, calculateSwdmV4 } from './swdm';
+
+const NIST_ABC_SHA256 =
+  'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
 
 export async function runLabSelfTestSuite(): Promise<SelfTestAssertion[]> {
   const results: SelfTestAssertion[] = [];
@@ -17,9 +24,11 @@ export async function runLabSelfTestSuite(): Promise<SelfTestAssertion[]> {
     onboardingCompleted: true,
     panicModeActive: false,
     lastPanicLatencyMs: null,
+    prePanicSnapshot: null,
     deepCoverageEnabled: false,
     greenHosting: true,
     returnVisitorRatio: 0.25,
+    dataCacheRatio: 0.02,
     scheduler: {
       autoMode: false,
       profile: 'balanced',
@@ -39,7 +48,7 @@ export async function runLabSelfTestSuite(): Promise<SelfTestAssertion[]> {
     ...baseDataset,
   };
 
-  // Test 1 & 2: Dry-Run + 2PC Canary -> Dynamic Rule Promotion + SHA-256 Chain
+  // Test 1: Dry-Run + 2PC Canary -> Dynamic Rule Promotion
   const t2Start = performance.now();
   const dryRun = simulateDryRun(testState, 'f_nw_loaf_adbid');
   const canaryRun = await startCanaryFix(testState, 'f_nw_loaf_adbid');
@@ -70,7 +79,7 @@ export async function runLabSelfTestSuite(): Promise<SelfTestAssertion[]> {
       : 'Failed to promote Canary rule to committed dynamic rule.',
   });
 
-  // Test 3: Simulated Breakage Oracle -> Watchdog Auto-Rollback & Domain Quarantine
+  // Test 2: Simulated Breakage Oracle -> Watchdog Auto-Rollback & Domain Quarantine
   const t3Start = performance.now();
   const canaryFailRun = await startCanaryFix(testState, 'f_nw_fp_canvas');
   let rollbackDecision = 'none';
@@ -100,20 +109,45 @@ export async function runLabSelfTestSuite(): Promise<SelfTestAssertion[]> {
         : 'Watchdog did not roll back or quarantine the domain as expected.',
   });
 
-  // Test 1 (after ledger mutations): SHA-256 Hash-Chain Integrity & Tamper Check
+  // Test 3: NIST FIPS 180-4 SHA-256 Vector + Hash-Chain Integrity & Deep Tamper Check + Reseal
   const t1Start = performance.now();
+  const webCryptoAbc = await sha256Hex('abc');
+  const pureAbc = sha256PureHex('abc');
+  const nistOk = webCryptoAbc === NIST_ABC_SHA256 && pureAbc === NIST_ABC_SHA256;
+
   const integrityValid = await verifyLedgerIntegrity(testState.transactions);
-  const tampered = testState.transactions.map((t, idx) =>
+  const tamperedSummary = testState.transactions.map((t, idx) =>
     idx === 0 ? { ...t, actionSummary: 'TAMPERED_PAYLOAD' } : t
   );
-  const integrityTampered = await verifyLedgerIntegrity(tampered);
+  const tamperedDeep = testState.transactions.map((t, idx) =>
+    idx === 0
+      ? {
+          ...t,
+          postState: {
+            ...t.postState,
+            whitelists: [...t.postState.whitelists, 'evil-injected.example'],
+          },
+        }
+      : t
+  );
+  const integrityTampered = await verifyLedgerIntegrity(tamperedSummary);
+  const integrityDeepTampered = await verifyLedgerIntegrity(tamperedDeep);
+  const resealed = await resealLedgerChain(tamperedSummary);
+  const resealedValid = await verifyLedgerIntegrity(resealed);
   const t1Duration = Number((performance.now() - t1Start).toFixed(2));
+
   results.push({
     id: 'test_hash_chain',
-    name: 'SHA-256 Rollback Ledger Hash-Chain Integrity',
-    passed: integrityValid.valid && !integrityTampered.valid && integrityValid.checkedCount >= 3,
+    name: 'FIPS 180-4 SHA-256 ("abc") & Rollback Ledger Integrity',
+    passed:
+      nistOk &&
+      integrityValid.valid &&
+      !integrityTampered.valid &&
+      !integrityDeepTampered.valid &&
+      resealedValid.valid &&
+      integrityValid.checkedCount >= 3,
     durationMs: t1Duration,
-    details: `Verified ${integrityValid.checkedCount} chained snapshots; tamper detection rejected modified payload (${integrityTampered.reason ?? 'ok'}).`,
+    details: `NIST "abc" verified (${pureAbc.slice(0, 12)}…); ${integrityValid.checkedCount} snapshots valid; shallow & deep postState tampers caught; reseal restored chain.`,
   });
 
   // Test 4: Panic Circuit Breaker Latency (< 200ms)
@@ -132,6 +166,30 @@ export async function runLabSelfTestSuite(): Promise<SelfTestAssertion[]> {
     passed: panicRes.latencyMs < 200 && allPaused && panicRes.pausedRuleCount >= 1,
     durationMs: panicRes.latencyMs,
     details: `Paused ${panicRes.pausedRuleCount} active rule(s) and whitelisted origin in ${panicRes.latencyMs} ms.`,
+  });
+
+  // Test 5: SWDM v4 Analytical Invariants & Exact Welch t-Test
+  const t5Start = performance.now();
+  const swdmBase = calculateSwdmV4(BYTES_PER_GB, { greenHosting: false, returnVisitorRatio: 0 });
+  const swdmGreen = calculateSwdmV4(BYTES_PER_GB, { greenHosting: true, returnVisitorRatio: 0 });
+  const swdmOk =
+    Math.abs(swdmBase.co2Grams - 148.2) < 0.001 &&
+    Math.abs(swdmGreen.co2Grams - 121.03) < 0.001;
+  const bench = runAbScientificBenchmark(testState, 'news-wire.example', { seed: 4242 });
+  const welchOk =
+    bench.degreesOfFreedom > 10 &&
+    Number.isFinite(bench.cohensD) &&
+    Number.isFinite(bench.hedgesG) &&
+    bench.ci95Upper >= bench.ci95Lower &&
+    bench.significant;
+  const t5Duration = Number((performance.now() - t5Start).toFixed(2));
+
+  results.push({
+    id: 'test_swdm_welch',
+    name: 'SWDM v4 Vectors (148.200 / 121.030 g) & Welch t-Test',
+    passed: swdmOk && welchOk,
+    durationMs: t5Duration,
+    details: `1 GB CO2e: ${swdmBase.co2Grams.toFixed(3)} g (g=0) / ${swdmGreen.co2Grams.toFixed(3)} g (g=1); Welch df=${bench.degreesOfFreedom}, d=${bench.cohensD}, p=${bench.pValue}.`,
   });
 
   return results;

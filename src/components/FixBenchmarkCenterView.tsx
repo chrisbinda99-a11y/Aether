@@ -18,7 +18,7 @@ interface FixBenchmarkCenterViewProps {
     priority: number;
     origin: string;
   }) => void;
-  onRunAbBenchmark: (origin: string) => void;
+  onRunAbBenchmark: (origin: string, seed?: number) => void;
 }
 
 export const FixBenchmarkCenterView: React.FC<FixBenchmarkCenterViewProps> = ({
@@ -44,6 +44,7 @@ export const FixBenchmarkCenterView: React.FC<FixBenchmarkCenterViewProps> = ({
   const [ruleOrigin, setRuleOrigin] = useState('news-wire.example');
   const [ruleAction, setRuleAction] = useState<'block' | 'redirect' | 'modifyHeaders'>('block');
   const [rulePriority, setRulePriority] = useState(1);
+  const [benchmarkSeed, setBenchmarkSeed] = useState(133742);
 
   const latestBenchmark =
     state.abBenchmarks.find((b) => b.origin === benchmarkOrigin) ?? state.abBenchmarks[0] ?? null;
@@ -228,7 +229,7 @@ export const FixBenchmarkCenterView: React.FC<FixBenchmarkCenterViewProps> = ({
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {isDe ? 'Wissenschaftlicher A/B-Benchmark' : 'Scientific A/B Benchmark Lab'}
             </h2>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label={isDe ? 'Benchmark-Origin wählen' : 'Select benchmark origin'}
                 value={benchmarkOrigin}
@@ -241,9 +242,19 @@ export const FixBenchmarkCenterView: React.FC<FixBenchmarkCenterViewProps> = ({
                   </option>
                 ))}
               </select>
+              <label className="inline-flex items-center gap-1.5 text-xs font-mono bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded px-2 py-1">
+                <span className="text-slate-500 dark:text-slate-400">Seed</span>
+                <input
+                  type="number"
+                  value={benchmarkSeed}
+                  onChange={(e) => setBenchmarkSeed(Number(e.target.value) || 133742)}
+                  aria-label={isDe ? 'Mulberry32 PRNG Seed' : 'Mulberry32 PRNG Seed'}
+                  className="w-20 bg-transparent text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none"
+                />
+              </label>
               <button
                 type="button"
-                onClick={() => onRunAbBenchmark(benchmarkOrigin)}
+                onClick={() => onRunAbBenchmark(benchmarkOrigin, benchmarkSeed)}
                 className="px-3 py-1.5 text-xs font-semibold rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 whitespace-nowrap"
               >
                 {t.actions.runBenchmark}
@@ -319,28 +330,52 @@ export const FixBenchmarkCenterView: React.FC<FixBenchmarkCenterViewProps> = ({
                 </tbody>
               </table>
 
-              {/* Welch's t-test & P95 Latency Statistical Confidence Readout */}
-              <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px] font-mono tabular-nums">
+              {/* Welch's t-test, Effect Size (Cohen's d / Hedges' g), 95% CI & P95 Latency */}
+              <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-3 gap-3 text-[11px] font-mono tabular-nums">
                 <div className="p-2 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded">
-                  <div className="text-slate-500 dark:text-slate-400">Sample Size</div>
+                  <div className="text-slate-500 dark:text-slate-400">
+                    {isDe ? 'Stichprobe & Seed' : 'Sample & Seed'}
+                  </div>
                   <div className="mt-0.5 font-semibold text-slate-900 dark:text-slate-100">
-                    n = {latestBenchmark.sampleSize}
+                    n = {latestBenchmark.sampleSize} · #{latestBenchmark.seed}
                   </div>
                 </div>
                 <div className="p-2 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded">
-                  <div className="text-slate-500 dark:text-slate-400">P95 LoAF Latency</div>
+                  <div className="text-slate-500 dark:text-slate-400">
+                    {isDe ? 'P95 LoAF-Latenz' : 'P95 LoAF Latency'}
+                  </div>
                   <div className="mt-0.5 font-semibold text-slate-900 dark:text-slate-100">
                     {latestBenchmark.p95BaselineMs} → {latestBenchmark.p95OptimizedMs} ms
                   </div>
                 </div>
                 <div className="p-2 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded">
-                  <div className="text-slate-500 dark:text-slate-400">Welch t-Test</div>
+                  <div className="text-slate-500 dark:text-slate-400">
+                    Welch t-Test (ν = {latestBenchmark.degreesOfFreedom})
+                  </div>
                   <div className="mt-0.5 font-semibold text-slate-900 dark:text-slate-100">
                     t = {latestBenchmark.tStat} · p {latestBenchmark.pValue}
                   </div>
                 </div>
                 <div className="p-2 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded">
-                  <div className="text-slate-500 dark:text-slate-400">{isDe ? 'Signifikanz' : 'Significance'}</div>
+                  <div className="text-slate-500 dark:text-slate-400">
+                    {isDe ? "Effektstärke (Cohen's d / g)" : "Effect Size (Cohen's d / g)"}
+                  </div>
+                  <div className="mt-0.5 font-semibold text-slate-900 dark:text-slate-100">
+                    d = {latestBenchmark.cohensD} · g = {latestBenchmark.hedgesG}
+                  </div>
+                </div>
+                <div className="p-2 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded">
+                  <div className="text-slate-500 dark:text-slate-400">
+                    {isDe ? '95%-KI Differenz (ms)' : '95% CI Diff (ms)'}
+                  </div>
+                  <div className="mt-0.5 font-semibold text-slate-900 dark:text-slate-100">
+                    [{latestBenchmark.ci95Lower}, {latestBenchmark.ci95Upper}] ms
+                  </div>
+                </div>
+                <div className="p-2 bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded">
+                  <div className="text-slate-500 dark:text-slate-400">
+                    {isDe ? 'Signifikanz' : 'Significance'}
+                  </div>
                   <div
                     className={`mt-0.5 font-semibold ${
                       latestBenchmark.significant
@@ -348,7 +383,13 @@ export const FixBenchmarkCenterView: React.FC<FixBenchmarkCenterViewProps> = ({
                         : 'text-amber-700 dark:text-amber-400'
                     }`}
                   >
-                    {latestBenchmark.significant ? 'p < 0.05 (Valid)' : 'Inconclusive'}
+                    {latestBenchmark.significant
+                      ? isDe
+                        ? 'p < 0.05 (Signifikant)'
+                        : 'p < 0.05 (Significant)'
+                      : isDe
+                        ? 'Nicht signifikant'
+                        : 'Inconclusive'}
                   </div>
                 </div>
               </div>
@@ -469,7 +510,7 @@ export const FixBenchmarkCenterView: React.FC<FixBenchmarkCenterViewProps> = ({
                 </div>
                 <div>
                   <label htmlFor="custom-rule-origin" className="block text-slate-500 dark:text-slate-400 mb-1">
-                    Origin Scope
+                    {isDe ? 'Origin-Bereich' : 'Origin Scope'}
                   </label>
                   <input
                     id="custom-rule-origin"
@@ -482,7 +523,7 @@ export const FixBenchmarkCenterView: React.FC<FixBenchmarkCenterViewProps> = ({
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label htmlFor="custom-rule-action" className="block text-slate-500 dark:text-slate-400 mb-1">
-                      Action
+                      {isDe ? 'Aktionstyp' : 'Action'}
                     </label>
                     <select
                       id="custom-rule-action"
@@ -497,7 +538,7 @@ export const FixBenchmarkCenterView: React.FC<FixBenchmarkCenterViewProps> = ({
                   </div>
                   <div>
                     <label htmlFor="custom-rule-priority" className="block text-slate-500 dark:text-slate-400 mb-1">
-                      Priority
+                      {isDe ? 'Priorität' : 'Priority'}
                     </label>
                     <input
                       id="custom-rule-priority"

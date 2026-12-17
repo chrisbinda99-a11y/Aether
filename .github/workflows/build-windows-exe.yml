@@ -1,0 +1,67 @@
+name: Build AETHER Windows EXE & Verify Suite
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-build-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node dependencies & run unit tests + lint
+        shell: pwsh
+        run: |
+          npm ci
+          npx tsx --test src/core/engine.test.ts
+          npm run lint
+          npm run build
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python packager dependencies & compile Windows EXE
+        shell: pwsh
+        run: |
+          python -m py_compile build_aether_exe.py
+          python -m pip install --upgrade pip
+          pip install pyinstaller pywebview
+          python build_aether_exe.py --mode webview --source aether_hygiene_engine.html --name AETHER-Hygiene-Engine --out-dir dist_exe
+          Get-FileHash dist_exe\AETHER-Hygiene-Engine.exe -Algorithm SHA256 | Format-List
+
+      - name: Upload Windows EXE & SHA-256 checksum artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AETHER-Hygiene-Engine-Windows-x64
+          path: |
+            dist_exe/AETHER-Hygiene-Engine.exe
+            dist_exe/AETHER-Hygiene-Engine.exe.sha256
+            aether_hygiene_engine.html
+          if-no-files-found: error
+
+      - name: Attach release assets on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist_exe/AETHER-Hygiene-Engine.exe
+            dist_exe/AETHER-Hygiene-Engine.exe.sha256
+            aether_hygiene_engine.html

@@ -140,12 +140,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={onTriggerPanic}
           className={`w-full flex items-center justify-between px-3 py-2.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
             panicModeActive
-              ? 'bg-rose-700 text-white hover:bg-rose-800'
+              ? 'bg-emerald-700 text-white hover:bg-emerald-800'
               : 'bg-rose-600 text-white hover:bg-rose-700'
           }`}
         >
-          <span>{t.actions.panic}</span>
-          <span className="font-mono text-[11px] text-rose-100">Alt+Shift+R</span>
+          <span className="truncate">
+            {panicModeActive ? t.actions.panicResume : t.actions.panic}
+          </span>
+          <span className="font-mono text-[11px] text-white/90 shrink-0 ml-1">Alt+Shift+R</span>
         </button>
       </div>
     </div>

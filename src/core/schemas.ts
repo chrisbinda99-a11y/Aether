@@ -223,10 +223,17 @@ export interface AbBenchmarkResult {
   origin: string;
   timestamp: number;
   sampleSize: number;
+  seed: number;
   p95BaselineMs: number;
   p95OptimizedMs: number;
   tStat: number;
+  degreesOfFreedom: number;
+  pValueNum: number;
   pValue: string;
+  cohensD: number;
+  hedgesG: number;
+  ci95Lower: number;
+  ci95Upper: number;
   significant: boolean;
   baseline: {
     loafBlockingMs: number;
@@ -300,6 +307,12 @@ export interface QuarantineEntry {
   quarantinedAt: number;
 }
 
+export interface PrePanicSnapshot {
+  ledgerState: LedgerStateSnapshot;
+  activeCanaries: CanaryTrial[];
+  findings: AuditFinding[];
+}
+
 export interface AppState {
   version: number;
   locale: Locale;
@@ -307,9 +320,11 @@ export interface AppState {
   onboardingCompleted: boolean;
   panicModeActive: boolean;
   lastPanicLatencyMs: number | null;
+  prePanicSnapshot?: PrePanicSnapshot | null;
   deepCoverageEnabled: boolean;
   greenHosting: boolean;
   returnVisitorRatio: number;
+  dataCacheRatio: number;
   selectedTabId: number;
   scheduler: SchedulerConfig;
   ledgerState: LedgerStateSnapshot;

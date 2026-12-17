@@ -1,5 +1,6 @@
 import React from 'react';
-import { Shield, X, Zap } from 'lucide-react';
+import { Monitor, Shield, X, Zap } from 'lucide-react';
+import type { DesktopStatusPayload } from '../core/desktopBridge';
 import { getT } from '../core/i18n';
 import { checkSafeDomainProtection } from '../core/safeDomains';
 import type { AppState, AuditFinding } from '../core/schemas';
@@ -8,6 +9,7 @@ interface SidePanelCockpitProps {
   open: boolean;
   onClose: () => void;
   state: AppState;
+  desktopStatus: DesktopStatusPayload;
   onDryRunFinding: (finding: AuditFinding) => void;
   onToggleWhitelistOrigin: (origin: string) => void;
   onToggleDeepCoverage: () => void;
@@ -19,6 +21,7 @@ export const SidePanelCockpit: React.FC<SidePanelCockpitProps> = ({
   open,
   onClose,
   state,
+  desktopStatus,
   onDryRunFinding,
   onToggleWhitelistOrigin,
   onToggleDeepCoverage,
@@ -147,6 +150,39 @@ export const SidePanelCockpit: React.FC<SidePanelCockpitProps> = ({
             </button>
           </div>
 
+          {/* Desktop Tray & Windows 11 Autostart Quick Status */}
+          <div className="p-3 border border-slate-200 dark:border-slate-800 rounded-md text-xs space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-medium text-slate-900 dark:text-slate-100">
+                <Monitor className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                <span>{isDe ? 'Desktop & Win11-Tray' : 'Desktop & Win11 Tray'}</span>
+              </div>
+              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {desktopStatus.isDesktop
+                  ? desktopStatus.isMsixPackaged
+                    ? 'MSIX'
+                    : 'Win32'
+                  : isDe
+                    ? 'Web'
+                    : 'Web'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <span>
+                Autostart:{' '}
+                <strong className="text-slate-800 dark:text-slate-200">
+                  {desktopStatus.autostartEnabled ? (isDe ? 'AN' : 'ON') : isDe ? 'AUS' : 'OFF'}
+                </strong>
+              </span>
+              <span>
+                Close→Tray:{' '}
+                <strong className="text-slate-800 dark:text-slate-200">
+                  {desktopStatus.minimizeToTrayOnClose ? (isDe ? 'AN' : 'ON') : isDe ? 'AUS' : 'OFF'}
+                </strong>
+              </span>
+            </div>
+          </div>
+
           {/* Top 3 Offenders */}
           <div className="space-y-2.5">
             <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -198,9 +234,13 @@ export const SidePanelCockpit: React.FC<SidePanelCockpitProps> = ({
           <button
             type="button"
             onClick={onTriggerPanic}
-            className="w-full py-2.5 px-4 text-xs font-semibold rounded-md bg-rose-600 hover:bg-rose-700 text-white transition-colors"
+            className={`w-full py-2.5 px-4 text-xs font-semibold rounded-md text-white transition-colors ${
+              state.panicModeActive
+                ? 'bg-emerald-700 hover:bg-emerald-800'
+                : 'bg-rose-600 hover:bg-rose-700'
+            }`}
           >
-            {t.actions.panic} (Alt+Shift+R)
+            {state.panicModeActive ? t.actions.panicResume : t.actions.panic} (Alt+Shift+R)
           </button>
         </div>
       </aside>

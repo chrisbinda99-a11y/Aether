@@ -147,8 +147,12 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
         >
           <span>
             {chainReport.valid
-              ? `● SHA-256 Chain Verified: ${chainReport.checkedCount} transaction snapshot(s) intact.`
-              : `■ Chain Integrity Violation: ${chainReport.reason}`}
+              ? isDe
+                ? `● SHA-256-Kette verifiziert: ${chainReport.checkedCount} Transaktions-Snapshot(s) integer.`
+                : `● SHA-256 Chain Verified: ${chainReport.checkedCount} transaction snapshot(s) intact.`
+              : isDe
+                ? `■ Integritätsverletzung erkannt: ${chainReport.reason}`
+                : `■ Chain Integrity Violation: ${chainReport.reason}`}
           </span>
           {!chainReport.valid && (
             <button
@@ -224,7 +228,7 @@ export const TimeMachineView: React.FC<TimeMachineViewProps> = ({
         <div className="space-y-4">
           <section className="p-5 bg-white dark:bg-[#0D121C] border border-slate-200 dark:border-slate-800 rounded-lg space-y-3">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {isDe ? 'Snapshot State Diff' : 'Snapshot State Diff'}
+              {isDe ? 'Snapshot-Zustandsvergleich (Diff)' : 'Snapshot State Diff'}
             </h2>
             {selectedTx ? (
               <div className="space-y-3 text-xs">

@@ -30,14 +30,29 @@ export interface SwdmMetrics {
   };
 }
 
+export interface SwdmOptions {
+  greenHosting?: boolean;
+  returnVisitorRatio?: number;
+  dataCacheRatio?: number;
+}
+
 export function calculateSwdmV4(
   transferBytes: number,
-  options?: { greenHosting?: boolean; returnVisitorRatio?: number }
+  options?: SwdmOptions
 ): SwdmMetrics {
-  const safeBytes = Math.max(0, transferBytes);
+  const safeBytes = Number.isFinite(transferBytes) && transferBytes > 0 ? transferBytes : 0;
   const greenFactor = options?.greenHosting ? 1.0 : 0.0;
-  const returnRatio = options?.returnVisitorRatio ?? 0.0;
-  const effectiveBytes = safeBytes * ((1 - returnRatio) + returnRatio * 0.02);
+  const rawReturn = options?.returnVisitorRatio;
+  const returnRatio =
+    typeof rawReturn === 'number' && Number.isFinite(rawReturn)
+      ? Math.max(0, Math.min(1, rawReturn))
+      : 0.0;
+  const rawCache = options?.dataCacheRatio;
+  const dataCacheRatio =
+    typeof rawCache === 'number' && Number.isFinite(rawCache)
+      ? Math.max(0, Math.min(1, rawCache))
+      : 0.02;
+  const effectiveBytes = safeBytes * ((1 - returnRatio) + returnRatio * dataCacheRatio);
   const gigabytes = effectiveBytes / BYTES_PER_GB;
 
   const opDcGrams = gigabytes * OP_DC * SWDM_V4_GRID_GCO2_PER_KWH * (1 - greenFactor);
@@ -88,7 +103,7 @@ export function computeGlobalHealthIndex(tabs: BrowserTabSession[], findings: Au
 
 export function summarizeEcoSavings(
   findings: AuditFinding[],
-  options?: { greenHosting?: boolean; returnVisitorRatio?: number }
+  options?: SwdmOptions
 ): {
   wastedBytes: number;
   wastedLoafMs: number;
@@ -104,12 +119,14 @@ export function summarizeEcoSavings(
 
   for (const f of findings) {
     if (f.classification === 'essential') continue;
+    const bytes = Number.isFinite(f.metrics.transferBytes) ? Math.max(0, f.metrics.transferBytes) : 0;
+    const loaf = Number.isFinite(f.metrics.loafBlockingMs) ? Math.max(0, f.metrics.loafBlockingMs) : 0;
     if (f.status === 'fixed' || f.status === 'canary') {
-      savedBytes += f.metrics.transferBytes;
-      savedLoafMs += f.metrics.loafBlockingMs;
+      savedBytes += bytes;
+      savedLoafMs += loaf;
     } else if (f.status === 'open') {
-      wastedBytes += f.metrics.transferBytes;
-      wastedLoafMs += f.metrics.loafBlockingMs;
+      wastedBytes += bytes;
+      wastedLoafMs += loaf;
     }
   }
 

@@ -12,6 +12,12 @@ import type {
   ScientificProfile,
   TransactionSnapshot,
 } from './schemas';
+import {
+  generateNormalSamples,
+  mulberry32,
+  percentile95,
+  welchTTest,
+} from './statistics';
 import { calculateSwdmV4, computeTabHealthScore } from './swdm';
 
 export interface DryRunPreview {
@@ -52,7 +58,11 @@ export function simulateDryRun(state: AppState, findingId: string): DryRunPrevie
       }
     : null;
 
-  const swdm = calculateSwdmV4(finding.metrics.transferBytes);
+  const swdm = calculateSwdmV4(finding.metrics.transferBytes, {
+    greenHosting: state.greenHosting,
+    returnVisitorRatio: state.returnVisitorRatio,
+    dataCacheRatio: state.dataCacheRatio,
+  });
 
   return {
     finding,
@@ -418,16 +428,22 @@ export async function rollbackToSnapshot(
 
 export function runAbScientificBenchmark(
   state: AppState,
-  origin: string
+  origin: string,
+  options?: { seed?: number }
 ): AbBenchmarkResult {
+  const seed = options?.seed ?? 133742;
   const tab = state.tabs.find((t) => t.origin === origin);
   const originFindings = state.findings.filter((f) => f.origin === origin);
   const remediable = originFindings.filter(
     (f) => f.classification !== 'essential' && (f.status === 'fixed' || f.status === 'canary' || f.recommendedAction !== null)
   );
 
-  const baselineLoaf = (tab?.loafBlockingMs ?? 240) + remediable.reduce((s, f) => (f.status === 'fixed' ? s + f.metrics.loafBlockingMs : s), 0);
-  const baselineBytes = (tab?.transferBytes ?? 2_000_000) + remediable.reduce((s, f) => (f.status === 'fixed' ? s + f.metrics.transferBytes : s), 0);
+  const baselineLoaf =
+    (tab?.loafBlockingMs ?? 240) +
+    remediable.reduce((s, f) => (f.status === 'fixed' ? s + f.metrics.loafBlockingMs : s), 0);
+  const baselineBytes =
+    (tab?.transferBytes ?? 2_000_000) +
+    remediable.reduce((s, f) => (f.status === 'fixed' ? s + f.metrics.transferBytes : s), 0);
   const baselineDom = tab?.domNodes ?? 2400;
   const baselineErrors = originFindings.reduce((s, f) => s + f.metrics.errorCount, 0);
   const baselineRequests = 42 + remediable.length * 6;
@@ -443,31 +459,45 @@ export function runAbScientificBenchmark(
   const optErrors = Math.max(0, baselineErrors - savedErrors);
   const optRequests = Math.max(12, baselineRequests - remediable.length * 5);
 
-  const baseCo2 = calculateSwdmV4(baselineBytes, {
+  const swdmOpts = {
     greenHosting: state.greenHosting,
     returnVisitorRatio: state.returnVisitorRatio,
-  }).co2Grams;
-  const optCo2 = calculateSwdmV4(optBytes, {
-    greenHosting: state.greenHosting,
-    returnVisitorRatio: state.returnVisitorRatio,
-  }).co2Grams;
+    dataCacheRatio: state.dataCacheRatio,
+  };
+  const baseCo2 = calculateSwdmV4(baselineBytes, swdmOpts).co2Grams;
+  const optCo2 = calculateSwdmV4(optBytes, swdmOpts).co2Grams;
 
   const sampleSize = 30;
-  const p95BaselineMs = Math.round(baselineLoaf * 1.24);
-  const p95OptimizedMs = Math.round(optLoaf * 1.15);
-  const se = Math.max(4, Math.sqrt((baselineLoaf * 0.18) ** 2 / sampleSize + (optLoaf * 0.14) ** 2 / sampleSize));
-  const tStat = Number(((baselineLoaf - optLoaf) / se).toFixed(2));
-  const pValue = tStat > 3.5 ? '< 0.001' : tStat > 2.0 ? '< 0.05' : '0.18';
+  const rng = mulberry32(seed);
+  const samplesA = generateNormalSamples(baselineLoaf, Math.max(4, baselineLoaf * 0.14), sampleSize, rng, 4);
+  const samplesB = generateNormalSamples(optLoaf, Math.max(2, optLoaf * 0.11), sampleSize, rng, 4);
+  const welch = welchTTest(samplesA, samplesB);
+
+  const p95BaselineMs = Math.round(percentile95(samplesA));
+  const p95OptimizedMs = Math.round(percentile95(samplesB));
+  const pFormatted =
+    welch.pValue < 0.0001
+      ? '< 0.0001'
+      : welch.pValue < 0.001
+        ? '< 0.001'
+        : welch.pValue.toFixed(4);
 
   return {
     origin,
     timestamp: Date.now(),
     sampleSize,
+    seed,
     p95BaselineMs,
     p95OptimizedMs,
-    tStat,
-    pValue,
-    significant: tStat > 2.0,
+    tStat: Number(welch.tStat.toFixed(2)),
+    degreesOfFreedom: Number(welch.degreesOfFreedom.toFixed(1)),
+    pValueNum: welch.pValue,
+    pValue: pFormatted,
+    cohensD: Number(welch.cohensD.toFixed(2)),
+    hedgesG: Number(welch.hedgesG.toFixed(2)),
+    ci95Lower: Number(welch.ci95Lower.toFixed(1)),
+    ci95Upper: Number(welch.ci95Upper.toFixed(1)),
+    significant: welch.significant,
     baseline: {
       loafBlockingMs: Math.round(baselineLoaf),
       transferKb: Math.round(baselineBytes / 1024),
