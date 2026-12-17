@@ -1,0 +1,6 @@
+{
+  "name": "AETHER — Scientific Browser Hygiene Engine",
+  "description": "Wissenschaftliche Browser-Hygiene-, Forensik-, Reparatur- & Self-Healing-Engine mit W3C-LoAF-Analyse, WebGraph-Abhängigkeitsradar, Duumviri-Entschärfung, 2PC-Canary-Verankerung, Differential Breakage Oracle und SHA-256-Rollback-Ledger.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
