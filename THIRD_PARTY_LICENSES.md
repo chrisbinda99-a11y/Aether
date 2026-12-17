@@ -17,7 +17,7 @@ Below is the inventory of runtime, build, and optional Windows desktop packaging
 | `tailwindcss` | `^4.3.3` | MIT | Utility CSS Framework |
 | `@tailwindcss/vite` | `^4.3.3` | MIT | Vite Tailwind Plugin |
 | `autoprefixer` | `^10.4.21` | MIT | CSS Vendor Prefixing |
-| `esbuild` | `^0.25.0` | MIT | JS/TS Transpiler & Minifier |
+| `esbuild` | `^0.28.0` | MIT | JS/TS Transpiler & Minifier |
 | `typescript` | `^7.0.2` | Apache-2.0 | Static Type Checking |
 | `tsx` | `^4.21.0` | MIT | TypeScript Test & Script Runner |
 | `express` | `^4.21.2` | MIT | Workspace Dev Dependency (not bundled into standalone/EXE/MSIX artifacts) |

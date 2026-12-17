@@ -17,25 +17,29 @@ jobs:
 
     steps:
       - name: Checkout clean repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
-          cache: 'npm'
+          node-version: 22
+          package-manager-cache: false
 
       - name: Install Node dependencies, run tests, lint, build & Zero-Trace privacy check
         shell: pwsh
         run: |
-          npm ci
+          if (Test-Path package-lock.json) {
+            npm ci
+          } else {
+            npm install
+          }
           npx tsx --test src/core/engine.test.ts
           npm run lint
           npm run build
           npm run verify:privacy
 
       - name: Setup Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -70,7 +74,7 @@ jobs:
           Copy-Item aether_hygiene_engine.html dist_exe\aether_hygiene_engine.html -Force
 
       - name: Upload sterile Store & Windows Release artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: AETHER-Store-Release-Windows-x64
           path: |

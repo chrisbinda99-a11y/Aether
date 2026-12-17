@@ -17,24 +17,28 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
-          cache: 'npm'
+          node-version: 22
+          package-manager-cache: false
 
       - name: Install Node dependencies & run unit tests + lint
         shell: pwsh
         run: |
-          npm ci
+          if (Test-Path package-lock.json) {
+            npm ci
+          } else {
+            npm install
+          }
           npx tsx --test src/core/engine.test.ts
           npm run lint
           npm run build
 
       - name: Setup Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -48,7 +52,7 @@ jobs:
           Get-FileHash dist_exe\AETHER-Hygiene-Engine.exe -Algorithm SHA256 | Format-List
 
       - name: Upload Windows EXE & SHA-256 checksum artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: AETHER-Hygiene-Engine-Windows-x64
           path: |
