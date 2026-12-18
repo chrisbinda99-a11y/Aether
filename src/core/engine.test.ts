@@ -1522,6 +1522,7 @@ test('28. MSIX script StrictMode safety, Owner-Only Draft workflow & build-time 
   assert.ok(msixPs1.includes('Set-StrictMode -Version Latest'));
   assert.ok(msixPs1.includes('MSIX BUILD DIAGNOSTIC'));
   assert.ok(msixPs1.includes('ScriptLineNumber'));
+  assert.ok(msixPs1.includes('PositionMessage'));
   assert.ok(msixPs1.includes('ScriptStackTrace'));
   assert.ok(msixPs1.includes('@($MissingAssets).Count'));
   assert.equal(/(?<!@\()\$MissingAssets\.Count/.test(msixPs1), false);
@@ -1539,5 +1540,15 @@ test('28. MSIX script StrictMode safety, Owner-Only Draft workflow & build-time 
   // 3. Build-time UI tree-shaking gate check
   assert.ok(settingsTsx.includes("import.meta.env.VITE_ENABLE_OWNER_DOWNLOADS === 'true'"));
   assert.ok(settingsTsx.includes('OWNER_DOWNLOADS_ENABLED ? <OwnerDownloadsPanel'));
+
+  // 4. Public README.md sanitization check (no MS Store, Partner Center, MSIX or owner-download leaks)
+  const readmeMd = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
+  assert.equal(
+    /Microsoft Store|Partner Center|Store-Upload|Store-Submission|STORE_SUBMISSION_GUIDE|MSIX|VITE_ENABLE_OWNER_DOWNLOADS|BUILD_AETHER_EXE|build_aether_exe|release-windows-store/i.test(
+      readmeMd
+    ),
+    false,
+    'README.md must not expose Microsoft Store publishing or internal owner-only build/download mechanisms'
+  );
 });
 

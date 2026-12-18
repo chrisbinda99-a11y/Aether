@@ -20,11 +20,12 @@ $ErrorActionPreference = "Stop"
 
 trap {
   Write-Host "================ MSIX BUILD DIAGNOSTIC ================"
-  Write-Host "Message : $($_.Exception.Message)"
-  Write-Host "Script  : $($_.InvocationInfo.ScriptName)"
-  Write-Host "Line    : $($_.InvocationInfo.ScriptLineNumber)"
-  Write-Host "Code    : $($_.InvocationInfo.Line.Trim())"
-  Write-Host "Stack   : $($_.ScriptStackTrace)"
+  Write-Host "Message  : $($_.Exception.Message)"
+  Write-Host "Script   : $($_.InvocationInfo.ScriptName)"
+  Write-Host "Line     : $($_.InvocationInfo.ScriptLineNumber)"
+  Write-Host "Code     : $($_.InvocationInfo.Line.Trim())"
+  Write-Host "Position : $($_.InvocationInfo.PositionMessage)"
+  Write-Host "Stack    : $($_.ScriptStackTrace)"
   Write-Host "======================================================="
   exit 1
 }
