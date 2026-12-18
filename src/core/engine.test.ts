@@ -1505,3 +1505,39 @@ test('27. Generated Chromium & Firefox bundles enforce !important scroll/overlay
     }
   }
 });
+
+test('28. MSIX script StrictMode safety, Owner-Only Draft workflow & build-time UI download gating hold', () => {
+  const rootDir = path.resolve(import.meta.dirname, '..', '..');
+  const msixPs1 = fs.readFileSync(path.join(rootDir, 'packaging', 'build_msix.ps1'), 'utf8');
+  const workflowYml = fs.readFileSync(
+    path.join(rootDir, '.github', 'workflows', 'release-windows-store.yml'),
+    'utf8'
+  );
+  const settingsTsx = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'SelfTestSettingsView.tsx'),
+    'utf8'
+  );
+
+  // 1. MSIX StrictMode & diagnostic trap checks
+  assert.ok(msixPs1.includes('Set-StrictMode -Version Latest'));
+  assert.ok(msixPs1.includes('MSIX BUILD DIAGNOSTIC'));
+  assert.ok(msixPs1.includes('ScriptLineNumber'));
+  assert.ok(msixPs1.includes('ScriptStackTrace'));
+  assert.ok(msixPs1.includes('@($MissingAssets).Count'));
+  assert.equal(/(?<!@\()\$MissingAssets\.Count/.test(msixPs1), false);
+
+  // 2. Owner-Only GitHub Actions workflow checks
+  assert.ok(workflowYml.includes('workflow_dispatch:'));
+  assert.ok(workflowYml.includes('download_method:'));
+  assert.ok(workflowYml.includes('if: github.actor == github.repository_owner'));
+  assert.ok(workflowYml.includes('draft: true'));
+  assert.ok(workflowYml.includes('VITE_ENABLE_OWNER_DOWNLOADS: "true"'));
+  assert.equal(workflowYml.includes('actions/upload-artifact'), false);
+  assert.equal(/^\s+push:/m.test(workflowYml), false);
+  assert.equal(/^\s+pull_request:/m.test(workflowYml), false);
+
+  // 3. Build-time UI tree-shaking gate check
+  assert.ok(settingsTsx.includes("import.meta.env.VITE_ENABLE_OWNER_DOWNLOADS === 'true'"));
+  assert.ok(settingsTsx.includes('OWNER_DOWNLOADS_ENABLED ? <OwnerDownloadsPanel'));
+});
+

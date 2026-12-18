@@ -1,12 +1,23 @@
-name: Release AETHER Windows EXE & Microsoft Store MSIX
+name: Release AETHER Windows EXE & Microsoft Store MSIX (Owner-Only)
 
 on:
-  push:
-    branches: [ main, master ]
-    tags: [ 'v*' ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      download_method:
+        description: "Build- & Download-Methode (nur Owner)"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - exe
+          - msix
+          - html
+      package_version:
+        description: "4-stellige MSIX-Version (z. B. 1.2.0.0)"
+        required: false
+        default: "1.2.0.0"
+        type: string
 
 permissions:
   contents: write
@@ -14,6 +25,8 @@ permissions:
 jobs:
   release-windows-store:
     runs-on: windows-latest
+    # Sicherheits-Guard: Nur der Repository-Owner darf diesen Job ausfuehren
+    if: github.actor == github.repository_owner
 
     steps:
       - name: Checkout clean repository
@@ -25,9 +38,13 @@ jobs:
           node-version: 22
           package-manager-cache: false
 
-      - name: Install Node dependencies, run tests, lint, build & Zero-Trace privacy check
+      - name: Install Node dependencies, run tests, lint, Owner build & Zero-Trace privacy check
         shell: pwsh
+        env:
+          VITE_ENABLE_OWNER_DOWNLOADS: "true"
         run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = "Stop"
           if (Test-Path package-lock.json) {
             npm ci
           } else {
@@ -39,13 +56,17 @@ jobs:
           npm run verify:privacy
 
       - name: Setup Python 3.12
+        if: inputs.download_method != 'html'
         uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: "3.12"
 
       - name: Compile Python tools, generate Store PNG assets & build Windows EXE
+        if: inputs.download_method != 'html'
         shell: pwsh
         run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = "Stop"
           python -m py_compile build_aether_exe.py packaging/generate_store_assets.py
           python packaging/generate_store_assets.py --out-dir packaging/msix/Assets
           python -m pip install --upgrade pip
@@ -53,47 +74,75 @@ jobs:
           python build_aether_exe.py --mode webview --source aether_hygiene_engine.html --name AETHER-Hygiene-Engine --out-dir dist_exe
           Get-FileHash dist_exe\AETHER-Hygiene-Engine.exe -Algorithm SHA256 | Format-List
 
-      - name: Package Microsoft Store MSIX (when Windows SDK MakeAppx is available)
+      - name: Package Microsoft Store MSIX (StrictMode-hardened)
+        if: inputs.download_method == 'all' || inputs.download_method == 'msix'
         shell: pwsh
         run: |
-          $makeAppx = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter "makeappx.exe" -Recurse -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match "\\x64\\" } |
-            Select-Object -First 1
-          if ($makeAppx) {
-            ./packaging/build_msix.ps1 -ExePath "dist_exe\AETHER-Hygiene-Engine.exe" -OutDir "dist_exe" -Version "1.1.0.0"
-          } else {
-            Write-Host "[INFO] MakeAppx.exe nicht auf Runner vorhanden - erzeuge SHA256SUMS.txt fuer EXE & HTML."
-            Copy-Item aether_hygiene_engine.html dist_exe\aether_hygiene_engine.html -Force
-            $lines = @()
-            foreach ($f in (Get-ChildItem dist_exe -File | Sort-Object Name)) {
-              $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-              $lines += "$h  $($f.Name)"
-            }
-            $lines | Set-Content -Path dist_exe\SHA256SUMS.txt -Encoding UTF8
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = "Stop"
+          $kitRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $makeAppxList = @()
+          if (Test-Path -LiteralPath $kitRoot) {
+            $makeAppxList = @(
+              Get-ChildItem -Path $kitRoot -Filter "makeappx.exe" -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match "\\x64\\" } |
+                Sort-Object FullName -Descending
+            )
           }
-          Copy-Item aether_hygiene_engine.html dist_exe\aether_hygiene_engine.html -Force
+          $pkgVersion = if ([string]::IsNullOrWhiteSpace("${{ inputs.package_version }}")) { "1.2.0.0" } else { "${{ inputs.package_version }}" }
+          if (@($makeAppxList).Count -gt 0) {
+            ./packaging/build_msix.ps1 -ExePath "dist_exe\AETHER-Hygiene-Engine.exe" -OutDir "dist_exe" -Version $pkgVersion
+          } elseif ("${{ inputs.download_method }}" -eq "msix") {
+            throw "Windows SDK MakeAppx.exe nicht auf Runner vorhanden; MSIX-Paket konnte nicht erstellt werden."
+          } else {
+            Write-Host "[INFO] MakeAppx.exe nicht auf Runner vorhanden - fahre ohne MSIX fort."
+          }
 
-      - name: Upload sterile Store & Windows Release artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: AETHER-Store-Release-Windows-x64
-          path: |
-            dist_exe/AETHER-Hygiene-Engine.exe
-            dist_exe/AETHER-Hygiene-Engine.exe.sha256
-            dist_exe/AETHER-Hygiene-Engine.msix
-            dist_exe/aether_hygiene_engine.html
-            dist_exe/SHA256SUMS.txt
-            packaging/msix/AppxManifest.xml
-            packaging/msix/Assets/*.png
-          if-no-files-found: error
+      - name: Stage selected Owner-Only release deliverables & SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = "Stop"
+          $method = "${{ inputs.download_method }}"
+          $stageDir = "release_stage"
+          if (Test-Path -LiteralPath $stageDir) {
+            Remove-Item -LiteralPath $stageDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+          New-Item -ItemType Directory -Path "dist_exe" -Force | Out-Null
 
-      - name: Publish GitHub Release on tag push
-        if: startsWith(github.ref, 'refs/tags/v')
+          if ($method -eq "all" -or $method -eq "html") {
+            Copy-Item -LiteralPath "aether_hygiene_engine.html" -Destination (Join-Path $stageDir "aether_hygiene_engine.html") -Force
+          }
+          if ($method -eq "all" -or $method -eq "exe") {
+            Copy-Item -LiteralPath "dist_exe\AETHER-Hygiene-Engine.exe" -Destination (Join-Path $stageDir "AETHER-Hygiene-Engine.exe") -Force
+            if (Test-Path -LiteralPath "dist_exe\AETHER-Hygiene-Engine.exe.sha256") {
+              Copy-Item -LiteralPath "dist_exe\AETHER-Hygiene-Engine.exe.sha256" -Destination (Join-Path $stageDir "AETHER-Hygiene-Engine.exe.sha256") -Force
+            }
+          }
+          if (($method -eq "all" -or $method -eq "msix") -and (Test-Path -LiteralPath "dist_exe\AETHER-Hygiene-Engine.msix")) {
+            Copy-Item -LiteralPath "dist_exe\AETHER-Hygiene-Engine.msix" -Destination (Join-Path $stageDir "AETHER-Hygiene-Engine.msix") -Force
+          }
+
+          $stagedFiles = @(Get-ChildItem -LiteralPath $stageDir -File | Sort-Object Name)
+          if (@($stagedFiles).Count -eq 0) {
+            throw "Keine Release-Dateien fuer download_method='$method' erzeugt."
+          }
+          $hashLines = @()
+          foreach ($f in $stagedFiles) {
+            $h = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $hashLines += "$h  $($f.Name)"
+          }
+          $hashLines | Set-Content -LiteralPath (Join-Path $stageDir "SHA256SUMS.txt") -Encoding UTF8
+          Get-ChildItem -LiteralPath $stageDir -File | Format-Table Name, Length -AutoSize
+
+      - name: Privates Owner-Only Draft Release erstellen (kein oeffentliches Artifact)
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v1.2.0-owner-${{ github.run_number }}
+          name: "AETHER Internal Owner Build #${{ github.run_number }} (${{ inputs.download_method }})"
+          body: "Privater Owner-Only Draft-Build (Methode: `${{ inputs.download_method }}`). Fuer Dritte unsichtbar (404), solange der Entwurf nicht veroeffentlicht wird."
+          draft: true
+          prerelease: true
           files: |
-            dist_exe/AETHER-Hygiene-Engine.exe
-            dist_exe/AETHER-Hygiene-Engine.exe.sha256
-            dist_exe/AETHER-Hygiene-Engine.msix
-            dist_exe/aether_hygiene_engine.html
-            dist_exe/SHA256SUMS.txt
+            release_stage/*

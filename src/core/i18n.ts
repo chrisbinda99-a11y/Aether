@@ -29,9 +29,6 @@ export const TRANSLATIONS = {
       exportJson: 'JSON Export',
       exportCsv: 'CSV Export',
       exportMd: 'Markdown Bericht',
-      downloadMv3: 'MV3-Extension (.zip)',
-      downloadExeKit: '1-Click Windows EXE Builder herunterladen (aether-exe-builder.zip)',
-      downloadBuilderPy: 'Builder-Skript (.py)',
     },
     classifications: {
       essential: 'Essentiell',
@@ -109,9 +106,6 @@ export const TRANSLATIONS = {
       exportJson: 'JSON Export',
       exportCsv: 'CSV Export',
       exportMd: 'Markdown Report',
-      downloadMv3: 'MV3 Extension (.zip)',
-      downloadExeKit: 'Download 1-Click Windows EXE Builder (aether-exe-builder.zip)',
-      downloadBuilderPy: 'Builder Script (.py)',
     },
     classifications: {
       essential: 'Essential',

@@ -18,6 +18,17 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+trap {
+  Write-Host "================ MSIX BUILD DIAGNOSTIC ================"
+  Write-Host "Message : $($_.Exception.Message)"
+  Write-Host "Script  : $($_.InvocationInfo.ScriptName)"
+  Write-Host "Line    : $($_.InvocationInfo.ScriptLineNumber)"
+  Write-Host "Code    : $($_.InvocationInfo.Line.Trim())"
+  Write-Host "Stack   : $($_.ScriptStackTrace)"
+  Write-Host "======================================================="
+  exit 1
+}
+
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $ManifestPath = Join-Path $PSScriptRoot "msix\AppxManifest.xml"
 $AssetsDir = Join-Path $PSScriptRoot "msix\Assets"
@@ -41,13 +52,17 @@ $RequiredAssets = @(
   "SplashScreen.png"
 )
 
-$MissingAssets = $RequiredAssets | Where-Object { -not (Test-Path -LiteralPath (Join-Path $AssetsDir $_)) }
-if ($MissingAssets.Count -gt 0) {
-  Write-Host "[MSIX] Erzeuge fehlende Store-Visual-Assets via generate_store_assets.py..."
+$MissingAssets = @($RequiredAssets | Where-Object { -not (Test-Path -LiteralPath (Join-Path $AssetsDir $_)) })
+if (@($MissingAssets).Count -gt 0) {
+  Write-Host "[MSIX] Erzeuge $(@($MissingAssets).Count) fehlende Store-Visual-Assets via generate_store_assets.py..."
   $AssetScript = Join-Path $PSScriptRoot "generate_store_assets.py"
   & python $AssetScript --out-dir $AssetsDir
   if ($LASTEXITCODE -ne 0) {
-    throw "Store-Asset-Generierung fehlgeschlagen."
+    throw "Store-Asset-Generierung fehlgeschlagen (ExitCode: $LASTEXITCODE)."
+  }
+  $StillMissing = @($RequiredAssets | Where-Object { -not (Test-Path -LiteralPath (Join-Path $AssetsDir $_)) })
+  if (@($StillMissing).Count -gt 0) {
+    throw "Folgende Store-Assets fehlen weiterhin nach Generierung: $($StillMissing -join ', ')"
   }
 }
 
@@ -64,31 +79,37 @@ foreach ($Asset in $RequiredAssets) {
   Copy-Item -LiteralPath (Join-Path $AssetsDir $Asset) -Destination (Join-Path $StagingDir "Assets\$Asset") -Force
 }
 
-$ManifestXml = [xml](Get-Content -LiteralPath (Join-Path $StagingDir "AppxManifest.xml") -Raw)
+$StagedManifest = Join-Path $StagingDir "AppxManifest.xml"
+$ManifestXml = [xml](Get-Content -LiteralPath $StagedManifest -Raw)
 $ManifestXml.Package.Identity.Version = $Version
-$ManifestXml.Save((Join-Path $StagingDir "AppxManifest.xml"))
+$ManifestXml.Save($StagedManifest)
 
 function Find-MakeAppx {
   $Cmd = Get-Command "makeappx.exe" -ErrorAction SilentlyContinue
-  if ($Cmd) { return $Cmd.Source }
+  if ($null -ne $Cmd -and -not [string]::IsNullOrWhiteSpace($Cmd.Source)) {
+    return $Cmd.Source
+  }
   $KitRoots = @(
     "${env:ProgramFiles(x86)}\Windows Kits\10\bin",
     "${env:ProgramFiles}\Windows Kits\10\bin"
   )
   foreach ($Root in $KitRoots) {
-    if (Test-Path -LiteralPath $Root) {
-      $Candidate = Get-ChildItem -Path $Root -Filter "makeappx.exe" -Recurse -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match "\\x64\\" } |
-        Sort-Object FullName -Descending |
-        Select-Object -First 1
-      if ($Candidate) { return $Candidate.FullName }
+    if (-not [string]::IsNullOrWhiteSpace($Root) -and (Test-Path -LiteralPath $Root)) {
+      $Candidates = @(
+        Get-ChildItem -Path $Root -Filter "makeappx.exe" -Recurse -ErrorAction SilentlyContinue |
+          Where-Object { $_.FullName -match "\\x64\\" } |
+          Sort-Object FullName -Descending
+      )
+      if (@($Candidates).Count -gt 0) {
+        return $Candidates[0].FullName
+      }
     }
   }
   return $null
 }
 
 $MakeAppx = Find-MakeAppx
-if (-not $MakeAppx) {
+if ([string]::IsNullOrWhiteSpace($MakeAppx)) {
   throw "Windows SDK MakeAppx.exe nicht gefunden. Bitte Windows 10/11 SDK installieren."
 }
 
@@ -106,11 +127,18 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $MsixOutput)) {
 # SHA256SUMS.txt fuer alle Artefakte in OutDir generieren
 $ChecksumPath = Join-Path $ResolvedOutDir "SHA256SUMS.txt"
 $HashLines = @()
-foreach ($File in (Get-ChildItem -LiteralPath $ResolvedOutDir -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" } | Sort-Object Name)) {
+$OutputFiles = @(
+  Get-ChildItem -LiteralPath $ResolvedOutDir -File |
+    Where-Object { $_.Name -ne "SHA256SUMS.txt" } |
+    Sort-Object Name
+)
+foreach ($File in $OutputFiles) {
   $Hash = (Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   $HashLines += "$Hash  $($File.Name)"
 }
-$HashLines | Set-Content -LiteralPath $ChecksumPath -Encoding UTF8
+if (@($HashLines).Count -gt 0) {
+  $HashLines | Set-Content -LiteralPath $ChecksumPath -Encoding UTF8
+}
 
 Write-Host "[MSIX] Erfolgreich erstellt: $MsixOutput"
 Write-Host "[MSIX] Checksummen geschrieben: $ChecksumPath"
